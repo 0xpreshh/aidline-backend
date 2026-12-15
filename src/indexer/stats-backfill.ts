@@ -20,7 +20,10 @@ export interface BackfillStatsOptions {
  *
  * Existing rows are never changed.
  */
-export async function backfillStatsHistory(db: Db, options: BackfillStatsOptions = {}): Promise<number> {
+export async function backfillStatsHistory(
+  db: Db,
+  options: BackfillStatsOptions = {},
+): Promise<number> {
   const now = options.now ?? new Date();
   const endDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1));
   const end = endDate.toISOString().slice(0, 10);

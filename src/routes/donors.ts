@@ -101,14 +101,15 @@ export async function donorRoutes(app: FastifyInstance) {
         ),
       ]);
 
-    return {
-      address,
-      ...summary.rows[0],
-      donations: donations.rows,
-      refunds: refunds.rows,
-      pledges: pledges.rows,
-    };
-  });
+      return {
+        address,
+        ...summary.rows[0],
+        donations: donations.rows,
+        refunds: refunds.rows,
+        pledges: pledges.rows,
+      };
+    },
+  );
 
   /**
    * GET /donors/:address/export.csv

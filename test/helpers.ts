@@ -20,15 +20,16 @@ export const uploaderKeypair = Keypair.random();
 
 export { signRequest };
 
-export async function setupApp() {
+export async function setupApp(env: Record<string, string> = {}) {
   const config = loadConfig({
+    ...env,
     DATABASE_URL: `postgres://aidline:aidline@localhost:${TEST_DB_PORT}/aidline_test`,
     PUBLIC_BASE_URL: 'http://api.test',
     AIDLINE_CONTRACT_ID: CONTRACT_ID,
     ADMIN_WALLET_ADDRESS: adminKeypair.publicKey(),
     UPLOAD_DIR: mkdtempSync(join(tmpdir(), 'aidline-uploads-')),
   });
-  const db = createPool(config.DATABASE_URL, config.DATABASE_POOL_MAX);
+  const db = createPool(config.DATABASE_URL, { max: config.DATABASE_POOL_MAX });
   await migrate(db, () => {});
   await resetDb(db);
   const app = await buildApp(config, db, { logger: false });

@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
+import { verifySignedRequest } from '../lib/auth.js';
 import { CATEGORIES } from '../lib/categories.js';
 import { JSON_BODY_LIMIT, notFound, writeRateLimits } from '../lib/http.js';
-import { errorResponse } from '../lib/openapi.js';
 
 const body = z.strictObject({
   title: z.string().trim().min(5).max(120),
@@ -30,6 +30,11 @@ export async function metadataRoutes(app: FastifyInstance) {
     '/metadata',
     { bodyLimit: JSON_BODY_LIMIT, config: { rateLimit: writeRateLimits.metadata } },
     async (req, reply) => {
+      // #7: with REQUIRE_SIGNED_WRITES on, the creator must prove control of a Stellar address so
+      // the endpoint cannot be used anonymously.
+      if (app.config.REQUIRE_SIGNED_WRITES && !verifySignedRequest(req, reply, 'metadata:create')) {
+        return reply;
+      }
       const m = body.parse(req.body);
       const id = randomUUID();
       await app.db.query(

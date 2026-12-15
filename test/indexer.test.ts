@@ -129,13 +129,23 @@ describe('Indexer', () => {
     const chain = new FakeChain();
     const good = chainCampaign({ id: 1n, raised: 7n });
     chain.campaigns.set(1n, good);
-    chain.pages.push([events.created(1n, good.creator), events.donated(1n, account(), 7n), events.donated(9n, account(), 5n)]);
+    chain.pages.push([
+      events.created(1n, good.creator),
+      events.donated(1n, account(), 7n),
+      events.donated(9n, account(), 5n),
+    ]);
     const indexer = indexerFor(chain);
     await expect(indexer.syncOnce()).resolves.toBe(3);
     expect((await db.query('SELECT count(*)::int AS n FROM donations')).rows[0].n).toBe(1);
-    expect((await db.query('SELECT count(*)::int AS n FROM pending_campaign_events')).rows[0].n).toBe(1);
+    expect(
+      (await db.query('SELECT count(*)::int AS n FROM pending_campaign_events')).rows[0].n,
+    ).toBe(1);
     expect((await db.query('SELECT cursor FROM indexer_state')).rows[0].cursor).toBe('cursor-1');
     chain.campaigns.set(9n, chainCampaign({ id: 9n }));
+    // Failed reads are retried at most once a minute, so step past that before the next sync.
+    await db.query(
+      "UPDATE campaign_refresh_queue SET last_attempt_at = now() - interval '2 minutes'",
+    );
     await indexer.syncOnce();
     expect((await db.query('SELECT count(*)::int AS n FROM donations')).rows[0].n).toBe(2);
   });
@@ -151,7 +161,9 @@ describe('Indexer', () => {
     chain.campaigns.set(2n, { ...original, verifier: nextVerifier });
     chain.pages.push([events.reassigned(2n, original.verifier, nextVerifier)]);
     await indexer.syncOnce();
-    expect((await db.query('SELECT verifier FROM campaigns WHERE id = $1', ['2'])).rows[0].verifier).toBe(nextVerifier);
+    expect(
+      (await db.query('SELECT verifier FROM campaigns WHERE id = $1', ['2'])).rows[0].verifier,
+    ).toBe(nextVerifier);
   });
 
   // ── Issue #23: cursor-retention recovery ─────────────────────────────────

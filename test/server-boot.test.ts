@@ -16,7 +16,7 @@ describe('connectWithRetry', () => {
         end: vi.fn(async () => {
           state.ended = true;
         }),
-      } as any;
+      } as never;
     });
     const sleep = vi.fn(async () => {});
 

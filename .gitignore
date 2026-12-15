@@ -1,9 +1,26 @@
+# dependencies
 node_modules/
+
+# build and test output
 dist/
-.env
+coverage/
+*.tsbuildinfo
+
+# local data: the dev database and uploaded proof files
 .pgdata/
 uploads/
-coverage/
-.DS_Store
-node_modules
+
+# env files: real values stay local, the documented template is committed
+.env
+.env.*
+!.env.example
+
+# secrets and demo wallet keys
+*.pem
+*.key
 .seed-accounts.json
+
+# logs and OS files
+npm-debug.log*
+*.log
+.DS_Store

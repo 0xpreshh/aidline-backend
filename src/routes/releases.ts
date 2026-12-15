@@ -39,7 +39,6 @@ function normalizeProofFiles<T>(proof: T, base: string): T {
   } as T;
 }
 
-
 const proofFile = {
   type: 'object',
   properties: {
@@ -115,7 +114,12 @@ export async function releaseRoutes(app: FastifyInstance) {
         [q.limit, q.offset],
       );
       const base = app.config.PUBLIC_BASE_URL;
-      const result = { items: rows.map((r) => ({ ...r, proof: r.proof ? normalizeProofFiles(r.proof, base) : null })) };
+      const result = {
+        items: rows.map((r) => ({
+          ...r,
+          proof: r.proof ? normalizeProofFiles(r.proof, base) : null,
+        })),
+      };
       app.cache.set(key, result);
       return result;
     },

@@ -4,9 +4,13 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Db } from '../src/db/pool.js';
 import { signRequest } from '../src/lib/auth.js';
-import { account, resetDb, setupApp } from './helpers.js';
+import { account, MAGIC, multipartBody, resetDb, setupApp } from './helpers.js';
 
-const { app, db } = (await setupApp()) as { app: FastifyInstance; db: Db };
+// Signed writes are opt-in (REQUIRE_SIGNED_WRITES), so this suite turns them on.
+const { app, db } = (await setupApp({ REQUIRE_SIGNED_WRITES: 'true' })) as {
+  app: FastifyInstance;
+  db: Db;
+};
 const signer = Keypair.random();
 const verifier = Keypair.random();
 const stranger = Keypair.random();
@@ -20,19 +24,23 @@ const metadata = {
 };
 
 function proofRequest(headers: Record<string, string>) {
-  const boundary = '----aidline';
-  const payload = [
-    `--${boundary}\r\nContent-Disposition: form-data; name="campaignId"\r\n\r\n0`,
-    `--${boundary}\r\nContent-Disposition: form-data; name="milestoneIndex"\r\n\r\n0`,
-    `--${boundary}\r\nContent-Disposition: form-data; name="note"\r\n\r\nWater tanks delivered to 3 camps`,
-    `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="tanks.png"\r\nContent-Type: image/png\r\n\r\nPNGDATA`,
-    `--${boundary}--\r\n`,
-  ].join('\r\n');
+  // Real PNG signature bytes, so the upload also passes the file type check.
+  const { payload, headers: multipart } = multipartBody([
+    { name: 'campaignId', value: '0' },
+    { name: 'milestoneIndex', value: '0' },
+    { name: 'note', value: 'Water tanks delivered to 3 camps' },
+    {
+      name: 'files',
+      filename: 'tanks.png',
+      contentType: 'image/png',
+      content: Buffer.concat([MAGIC['image/png']!, Buffer.from('DATA')]),
+    },
+  ]);
   return app.inject({
     method: 'POST',
     url: '/proofs',
     payload,
-    headers: { 'content-type': `multipart/form-data; boundary=${boundary}`, ...headers },
+    headers: { ...multipart, ...headers },
   });
 }
 

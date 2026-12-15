@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import type { Db } from '../src/db/pool.js';
-import { account, seedCampaign, setupApp } from './helpers.js';
+import { account, MAGIC, multipartBody, seedCampaign, setupApp } from './helpers.js';
 
 const { app, db } = (await setupApp()) as { app: FastifyInstance; db: Db };
 await seedCampaign(db);
@@ -25,6 +25,7 @@ async function expectRateLimit(send: () => Promise<Sent>, limit: number) {
   expect(blocked.json()).toEqual({
     error: 'rate_limited',
     message: expect.any(String),
+    requestId: blocked.headers['x-request-id'],
   });
   expect(blocked.headers['retry-after']).toBeDefined();
   expect(blocked.headers['x-request-id']).toBeTruthy();
@@ -46,21 +47,19 @@ const application = {
 };
 
 function proofRequest() {
-  const boundary = '----aidline';
-  const payload = [
-    `--${boundary}\r\nContent-Disposition: form-data; name="campaignId"\r\n\r\n0`,
-    `--${boundary}\r\nContent-Disposition: form-data; name="milestoneIndex"\r\n\r\n0`,
-    `--${boundary}\r\nContent-Disposition: form-data; name="note"\r\n\r\nWater tanks delivered to 3 camps`,
-    `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="tanks.png"\r\nContent-Type: image/png\r\n\r\nPNGDATA`,
-    `--${boundary}--\r\n`,
-  ].join('\r\n');
-  return () =>
-    app.inject({
-      method: 'POST',
-      url: '/proofs',
-      payload,
-      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
-    });
+  // Real PNG signature bytes, so each upload passes the file type check and only the limit applies.
+  const { payload, headers } = multipartBody([
+    { name: 'campaignId', value: '0' },
+    { name: 'milestoneIndex', value: '0' },
+    { name: 'note', value: 'Water tanks delivered to 3 camps' },
+    {
+      name: 'files',
+      filename: 'tanks.png',
+      contentType: 'image/png',
+      content: Buffer.concat([MAGIC['image/png'], Buffer.from('DATA')]),
+    },
+  ]);
+  return () => app.inject({ method: 'POST', url: '/proofs', payload, headers });
 }
 
 describe('per-route write rate limits', () => {

@@ -9,7 +9,15 @@ import {
 } from '../src/indexer/stats.js';
 import { Indexer } from '../src/indexer/indexer.js';
 import type { ChainCampaign } from '../src/stellar/contract.js';
-import { account, chainCampaign, CONTRACT_ID, events, resetDb, setupApp } from './helpers.js';
+import {
+  account,
+  chainCampaign,
+  CONTRACT_ID,
+  events,
+  resetDb,
+  seedCampaign,
+  setupApp,
+} from './helpers.js';
 
 const { app, db } = (await setupApp()) as { app: FastifyInstance; db: Db };
 
@@ -71,6 +79,9 @@ describe('Daily stats history', () => {
   it('keeps today current by upserting while leaving past days unchanged', async () => {
     const pastDate = '2026-10-08';
     const today = '2026-10-09';
+    // Each test starts from an empty database, so give this one its own campaign with 500 raised.
+    await seedCampaign(db);
+    await db.query(`UPDATE campaigns SET raised = 500 WHERE id = 0`);
 
     await snapshotStats(db, pastDate);
     await snapshotStats(db, today);
