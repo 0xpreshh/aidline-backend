@@ -4,7 +4,9 @@ import type { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
+import { verifySignedRequest } from '../lib/auth.js';
 import { notFound, writeRateLimits } from '../lib/http.js';
+import { createThumbnail } from '../lib/images.js';
 import { detectMimeType, HEADER_BYTES } from '../lib/magic.js';
 
 /**
@@ -21,6 +23,7 @@ const EXTENSIONS: Record<string, string> = {
 };
 const MAX_FILES = 5;
 const MAX_NAME_LENGTH = 100;
+const IMMUTABLE = 'public, max-age=31536000, immutable';
 
 /**
  * The original file name is shown to every visitor of the campaign page, so keep it short and drop
@@ -50,17 +53,66 @@ async function readAll(stream: Readable): Promise<Buffer> {
 }
 
 /**
- * Verifiers upload evidence here before approving a milestone. The returned
- * URI is passed to `approve_milestone` and emitted on chain. Files go through
- * the configured storage driver under `proofs/<proof id>/<n><ext>`, the same
- * key the public `/uploads/*` route serves.
+ * Stored file entry. `url` and `thumbnailUrl` hold storage keys (`proofs/<id>/<n><ext>`), not full
+ * URLs, so proof links keep working if the API moves to another domain. Older rows that stored
+ * full URLs are handled on read.
+ */
+interface StoredFile {
+  name: string;
+  type: string;
+  size: number;
+  url: string;
+  thumbnailUrl: string;
+}
+
+/** Turns a stored key, or a full URL from an older row, into a URL on the current base. */
+function publicUrl(base: string, value: string): string {
+  if (!value) return value;
+  if (!/^https?:\/\//i.test(value)) return `${base}/uploads/${value.replace(/^\/+/, '')}`;
+  try {
+    const key = new URL(value).pathname.match(/\/uploads\/(.+)$/)?.[1];
+    return key ? `${base}/uploads/${key}` : value;
+  } catch {
+    return value;
+  }
+}
+
+function toPublicFile(file: Partial<StoredFile>, base: string) {
+  const url = publicUrl(base, String(file.url ?? ''));
+  return {
+    name: String(file.name ?? ''),
+    type: String(file.type ?? ''),
+    size: Number(file.size ?? 0),
+    url,
+    thumbnailUrl: file.thumbnailUrl ? publicUrl(base, file.thumbnailUrl) : url,
+  };
+}
+
+/**
+ * Verifiers upload evidence here before approving a milestone. The returned URI is passed to
+ * `approve_milestone` and emitted on chain. Files go through the configured storage driver under
+ * `proofs/<proof id>/<n><ext>`, the key the public `/uploads/*` route serves.
+ *
+ * With REQUIRE_SIGNED_WRITES on, the request must carry a wallet signature from the campaign's
+ * verifier (see lib/auth.ts). It is off by default until the frontend signs uploads.
  */
 export async function proofRoutes(app: FastifyInstance) {
   app.post('/proofs', { config: { rateLimit: writeRateLimits.proofs } }, async (req, reply) => {
+    let signer: string | null = null;
+    let signedCampaign: string | null = null;
+    if (app.config.REQUIRE_SIGNED_WRITES) {
+      // The campaign id is bound into the signed message, so a signature for one campaign cannot
+      // be reused for another.
+      const identity = verifySignedRequest(req, reply, 'proof:upload', { requireCampaign: true });
+      if (!identity) return reply;
+      signer = identity.address;
+      signedCampaign = identity.campaignId ?? null;
+    }
+
     const id = randomUUID();
     const raw: Record<string, string> = {};
-    const files: { name: string; url: string; size: number; type: string }[] = [];
-    // Keys written by this request. Whatever is still listed when it fails is removed.
+    const files: StoredFile[] = [];
+    // Keys written by this request. Whatever is still listed when it ends is removed.
     const written: string[] = [];
 
     try {
@@ -87,21 +139,39 @@ export async function proofRoutes(app: FastifyInstance) {
           });
         }
 
-        const name = `${files.length}${extension}`;
-        const key = `proofs/${id}/${name}`;
+        const position = files.length;
+        const key = `proofs/${id}/${position}${extension}`;
         await app.storage.put(key, body, part.mimetype);
         written.push(key);
+
+        // Best effort thumbnail for images. Without one, clients use the original.
+        let thumbnailKey = key;
+        if (part.mimetype.startsWith('image/')) {
+          const thumb = await createThumbnail(body).catch(() => null);
+          if (thumb) {
+            thumbnailKey = `proofs/${id}/${position}.thumb.png`;
+            await app.storage.put(thumbnailKey, thumb, 'image/png');
+            written.push(thumbnailKey);
+          }
+        }
+
         files.push({
-          name: displayName(part.filename, files.length, extension),
+          name: displayName(part.filename, position, extension),
           type: part.mimetype,
           size: body.length,
-          url: `${app.config.PUBLIC_BASE_URL}/uploads/${key}`,
+          url: key,
+          thumbnailUrl: thumbnailKey,
         });
       }
 
       const f = fields.parse(raw);
-      const { rows } = await app.db.query<{ milestones: number }>(
-        'SELECT cardinality(milestones) AS milestones FROM campaigns WHERE id = $1',
+      if (signedCampaign !== null && signedCampaign !== f.campaignId.toString()) {
+        return reply
+          .code(403)
+          .send({ error: 'forbidden', message: 'The signature is for another campaign' });
+      }
+      const { rows } = await app.db.query<{ milestones: number; verifier: string }>(
+        'SELECT cardinality(milestones) AS milestones, verifier FROM campaigns WHERE id = $1',
         [f.campaignId.toString()],
       );
       if (!rows[0] || f.milestoneIndex >= rows[0].milestones) {
@@ -112,27 +182,48 @@ export async function proofRoutes(app: FastifyInstance) {
             : `Campaign ${f.campaignId} does not exist`,
         });
       }
+      if (signer !== null && rows[0].verifier !== signer) {
+        return reply
+          .code(403)
+          .send({ error: 'forbidden', message: 'Only the campaign verifier may upload proofs' });
+      }
+
       await app.db.query(
         `INSERT INTO proofs (id, campaign_id, milestone_index, note, files)
          VALUES ($1, $2, $3, $4, $5)`,
         [id, f.campaignId.toString(), f.milestoneIndex, f.note, JSON.stringify(files)],
       );
       written.length = 0;
-      return reply.code(201).send({ id, uri: `${app.config.PUBLIC_BASE_URL}/proofs/${id}`, files });
+      const base = app.config.PUBLIC_BASE_URL;
+      return reply.code(201).send({
+        id,
+        uri: `${base}/proofs/${id}`,
+        files: files.map((file) => toPublicFile(file, base)),
+      });
     } finally {
       // Anything still listed here belongs to a rejected upload.
-      await Promise.all(written.map((key) => app.storage.delete(key)));
+      await Promise.all(written.map((key) => app.storage.delete(key).catch(() => {})));
     }
   });
 
   app.get('/proofs/:id', async (req, reply) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
-    const { rows } = await app.db.query(
+    const { rows } = await app.db.query<{ files: Partial<StoredFile>[] | string }>(
       `SELECT id, campaign_id AS "campaignId", milestone_index AS "milestoneIndex", note, files,
               created_at AS "createdAt"
        FROM proofs WHERE id = $1`,
       [id],
     );
-    return rows[0] ?? notFound(reply, 'proof');
+    const row = rows[0];
+    if (!row) return notFound(reply, 'proof');
+    const stored = typeof row.files === 'string' ? JSON.parse(row.files) : row.files;
+    // A proof never changes once written, and its URI is on chain.
+    reply.header('cache-control', IMMUTABLE);
+    return {
+      ...row,
+      files: (Array.isArray(stored) ? stored : []).map((file: Partial<StoredFile>) =>
+        toPublicFile(file, app.config.PUBLIC_BASE_URL),
+      ),
+    };
   });
 }

@@ -24,7 +24,12 @@ export interface ConnectWithRetryOptions {
 
 export async function connectWithRetry(
   url: string,
-  { maxAttempts = 10, baseMs = 1000, sleep, createPool: create = createPool }: ConnectWithRetryOptions = {},
+  {
+    maxAttempts = 10,
+    baseMs = 1000,
+    sleep,
+    createPool: create = createPool,
+  }: ConnectWithRetryOptions = {},
 ): Promise<Db> {
   const wait = sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let attempt = 0;
@@ -32,7 +37,6 @@ export async function connectWithRetry(
     attempt += 1;
     const pool = create(url);
     try {
-      const pool = createPool(url, config.DATABASE_POOL_MAX);
       // Probe the connection
       await pool.query('SELECT 1');
       return pool;
@@ -40,7 +44,9 @@ export async function connectWithRetry(
       await pool.end().catch(() => {});
       if (attempt >= maxAttempts) throw err;
       const delay = Math.min(baseMs * 2 ** (attempt - 1), 30_000);
-      console.warn(`[boot] DB not ready (attempt ${attempt}/${maxAttempts}), retrying in ${delay}ms…`);
+      console.warn(
+        `[boot] DB not ready (attempt ${attempt}/${maxAttempts}), retrying in ${delay}ms…`,
+      );
       await wait(delay);
     }
   }
@@ -48,7 +54,11 @@ export async function connectWithRetry(
 
 async function main() {
   const db = await connectWithRetry(config.DATABASE_URL, {
-    createPool: (url) => createPool(url, { statementTimeoutMs: config.DATABASE_STATEMENT_TIMEOUT_MS }),
+    createPool: (url) =>
+      createPool(url, {
+        max: config.DATABASE_POOL_MAX,
+        statementTimeoutMs: config.DATABASE_STATEMENT_TIMEOUT_MS,
+      }),
   });
   await migrate(db);
 
@@ -89,35 +99,27 @@ async function main() {
       source: server,
       contract: new AidlineContract(server, config.AIDLINE_CONTRACT_ID, config.networkPassphrase),
       contractId: config.AIDLINE_CONTRACT_ID,
+      contractIds: contractIds(config),
       startLedger: config.INDEXER_START_LEDGER,
       pollMs: config.INDEXER_POLL_MS,
       log: app.log.child({ module: 'indexer' }),
       cache: app.cache,
+      onCommit: (events) => app.streams.publish(events),
     });
     indexer.start();
   } else {
     app.log.warn('indexer disabled: set AIDLINE_CONTRACT_ID to index contract events');
   }
 
-  indexer = new Indexer({
-    db,
-    source: server,
-    contract: new AidlineContract(server, config.AIDLINE_CONTRACT_ID, config.networkPassphrase),
-    contractId: config.AIDLINE_CONTRACT_ID,
-    contractIds: contractIds(config),
-    startLedger: config.INDEXER_START_LEDGER,
-    pollMs: config.INDEXER_POLL_MS,
-    log: app.log.child({ module: 'indexer' }),
-    cache: app.cache,
-    onCommit: (events) => app.streams.publish(events),
-  });
-  indexer.start();
-} else {
-  app.log.warn('indexer disabled: set AIDLINE_CONTRACT_ID to index contract events');
-}
+  const statsTimer = startDailySnapshotScheduler(db, app.log.child({ module: 'stats' }));
 
   const gdacsTimer = config.GDACS_ENABLED
-    ? startGdacsScheduler(db, config.GDACS_FEED_URL, config.GDACS_POLL_MS, app.log.child({ module: 'gdacs' }))
+    ? startGdacsScheduler(
+        db,
+        config.GDACS_FEED_URL,
+        config.GDACS_POLL_MS,
+        app.log.child({ module: 'gdacs' }),
+      )
     : null;
   const webhookTimer = startWebhookDispatcher(
     db,

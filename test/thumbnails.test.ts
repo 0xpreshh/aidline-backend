@@ -100,7 +100,9 @@ describe('proof thumbnails', () => {
   );
 
   it('falls back to the original URL when the bytes are not a real image', async () => {
-    const res = await app.inject(upload(Buffer.from('PNGDATA')));
+    // A valid PNG signature (so the file type check passes) followed by data that does not decode.
+    const broken = Buffer.concat([photo.subarray(0, 8), Buffer.from('not really an image')]);
+    const res = await app.inject(upload(broken));
     expect(res.statusCode).toBe(201);
     expect(res.json().files[0].thumbnailUrl).toBe(res.json().files[0].url);
     expect(await createThumbnail(Buffer.from('not an image'))).toBeNull();

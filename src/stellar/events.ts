@@ -22,6 +22,24 @@ export type AidlineEvent = EventBase &
     | { type: 'campaign_cancelled'; campaignId: bigint }
     | { type: 'refunded'; campaignId: bigint; donor: string; amount: bigint }
     | { type: 'verifier_updated'; verifier: string; active: boolean }
+    | { type: 'verifier_reassigned'; campaignId: bigint; oldVerifier: string; newVerifier: string }
+    | {
+        type: 'sponsor_pool_deposited';
+        campaignId: bigint;
+        sponsor: string;
+        amount: bigint;
+        ratioBps: number;
+        cap: bigint;
+      }
+    | {
+        type: 'sponsor_pool_matched';
+        campaignId: bigint;
+        sponsor: string;
+        donor: string;
+        donationAmount: bigint;
+        matchedAmount: bigint;
+      }
+    | { type: 'sponsor_pool_returned'; campaignId: bigint; sponsor: string; amount: bigint }
     | { type: 'admin_added'; admin: string }
     | { type: 'admin_removed'; admin: string }
     | {
@@ -92,7 +110,7 @@ export function decodeEvent(ev: rpc.Api.EventResponse): AidlineEvent | null {
         campaignId: BigInt(topics[1]),
         index: topics[0] === 'released' ? Number(topics[2]) : Number(data.index),
         amount: BigInt(
-          topics[0] === 'released' ? (data as unknown as unknown[])[0] : (data.amount as bigint),
+          (topics[0] === 'released' ? (data as unknown as unknown[])[0] : data.amount) as bigint,
         ),
         proofUri: String(
           topics[0] === 'released' ? (data as unknown as unknown[])[1] : data.proof_uri,
@@ -195,6 +213,50 @@ export function decodeEvent(ev: rpc.Api.EventResponse): AidlineEvent | null {
         verifier: String(topics[2]),
         milestoneIndex: Number(data.milestone_index),
         amount: BigInt(data.amount as bigint),
+      };
+    // Restored after a merge dropped them: verifier reassignment (Danlee76, 4ff0c42) and
+    // sponsor pool events (Samuel Mmaduabuchi, e6eaeaa).
+    case 'vf_reass': {
+      const values = scValToNative(ev.value) as unknown[];
+      return {
+        ...base,
+        type: 'verifier_reassigned',
+        campaignId: BigInt(topics[1]),
+        oldVerifier: String(values[0]),
+        newVerifier: String(values[1]),
+      };
+    }
+    case 'sp_depos': {
+      const values = scValToNative(ev.value) as unknown[];
+      return {
+        ...base,
+        type: 'sponsor_pool_deposited',
+        campaignId: BigInt(topics[1]),
+        sponsor: String(topics[2]),
+        amount: BigInt(values[0] as bigint),
+        ratioBps: Number(values[1]),
+        cap: BigInt(values[2] as bigint),
+      };
+    }
+    case 'sp_match': {
+      const values = scValToNative(ev.value) as unknown[];
+      return {
+        ...base,
+        type: 'sponsor_pool_matched',
+        campaignId: BigInt(topics[1]),
+        sponsor: String(topics[2]),
+        donor: String(values[0]),
+        donationAmount: BigInt(values[1] as bigint),
+        matchedAmount: BigInt(values[2] as bigint),
+      };
+    }
+    case 'sp_ret':
+      return {
+        ...base,
+        type: 'sponsor_pool_returned',
+        campaignId: BigInt(topics[1]),
+        sponsor: String(topics[2]),
+        amount: BigInt(scValToNative(ev.value) as bigint),
       };
     default:
       return null;

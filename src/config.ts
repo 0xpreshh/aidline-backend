@@ -58,6 +58,21 @@ const schema = z.object({
 
   // Database connection pool.
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).default(10),
+  // Admin endpoint. Empty disables it; otherwise a G... address whose wallet
+  // must sign each request.
+  ADMIN_WALLET_ADDRESS: z
+    .string()
+    .refine((v) => v === '' || /^G[A-Z2-7]{55}$/.test(v), 'must be a Stellar account address')
+    .default(''),
+  // Keeper: a funded testnet/mainnet secret used only to extend campaign TTLs.
+  // Kept out of the repo; loaded from the environment at boot.
+  AIDLINE_KEEPER_SECRET: z.string().default(''),
+  // #7: require a wallet signature on metadata and proof uploads. Off until the frontend signs
+  // its requests; turning it on before that would block campaign creation and proof uploads.
+  REQUIRE_SIGNED_WRITES: falseBool,
+  CAMPAIGN_TTL_LEDGERS: z.coerce.number().int().positive().default(172_800),
+  KEEPER_TTL_THRESHOLD_LEDGERS: z.coerce.number().int().positive().default(7_200),
+  KEEPER_INTERVAL_MS: z.coerce.number().int().min(60_000).default(3_600_000),
 });
 
 export type Config = z.infer<typeof schema> & {

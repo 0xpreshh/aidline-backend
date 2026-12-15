@@ -14,7 +14,10 @@ export interface OrphanOptions {
   now?: Date;
 }
 
-export async function listOrphanMetadata(db: Db, options: OrphanOptions = {}): Promise<OrphanMetadata[]> {
+export async function listOrphanMetadata(
+  db: Db,
+  options: OrphanOptions = {},
+): Promise<OrphanMetadata[]> {
   const olderThanDays = options.olderThanDays ?? 7;
   const now = options.now ?? new Date();
   const cutoff = new Date(now.getTime() - olderThanDays * 24 * 60 * 60 * 1000);
@@ -70,7 +73,9 @@ async function main() {
       const deleted = await deleteOrphanMetadata(db, { olderThanDays });
       console.log(`Deleted ${deleted} unused metadata record(s).`);
     } else {
-      console.log(`Found ${orphans.length} unused metadata record(s). Re-run with --delete to remove them.`);
+      console.log(
+        `Found ${orphans.length} unused metadata record(s). Re-run with --delete to remove them.`,
+      );
     }
   } finally {
     await db.end();

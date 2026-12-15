@@ -175,7 +175,11 @@ describe('API', () => {
     it('returns 404 for a metadata id that was never created', async () => {
       const res = await app.inject({ url: `/metadata/${randomUUID()}` });
       expect(res.statusCode).toBe(404);
-      expect(res.json()).toEqual({ error: 'not_found', message: 'metadata not found' });
+      expect(res.json()).toEqual({
+        error: 'not_found',
+        message: 'metadata not found',
+        requestId: res.headers['x-request-id'],
+      });
     });
 
     it('returns 400 for a metadata id that is not a UUID', async () => {

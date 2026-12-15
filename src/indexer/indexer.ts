@@ -7,6 +7,8 @@ import { decodeEvent, type AidlineEvent } from '../stellar/events.js';
 import { recordEvent, upsertCampaign } from './store.js';
 
 const PAGE_SIZE = 100;
+/** Statuses the campaigns table accepts. Anything else is parked until the indexer learns it. */
+const KNOWN_STATUSES: string[] = ['active', 'completed', 'cancelled'];
 const CAMPAIGN_READ_CONCURRENCY = 5;
 const MAX_FAILURE_BACKOFF_MS = 120_000;
 
@@ -101,10 +103,20 @@ export class Indexer {
         () => undefined,
       );
       const count = await sync;
+      this.consecutiveFailures = 0;
       // Keep draining without waiting while there is a backlog.
       if (count === PAGE_SIZE) delay = 0;
     } catch (err) {
-      this.opts.log.error({ err }, 'indexer sync failed');
+      // Back off exponentially while the RPC or database keeps failing (restored from a45f02c).
+      this.consecutiveFailures += 1;
+      delay = Math.min(
+        MAX_FAILURE_BACKOFF_MS,
+        this.opts.pollMs * 2 ** Math.min(this.consecutiveFailures, 30),
+      );
+      this.opts.log.error(
+        { err, consecutiveFailures: this.consecutiveFailures, retryDelayMs: delay },
+        'indexer sync failed',
+      );
     } finally {
       this.inFlight = null;
     }
@@ -160,9 +172,7 @@ export class Indexer {
         return { raw, event: null };
       }
     });
-    const events = decoded
-      .map(({ event }) => event)
-      .filter((e): e is AidlineEvent => e !== null);
+    const events = decoded.map(({ event }) => event).filter((e): e is AidlineEvent => e !== null);
     const unknown = decoded.filter(({ event }) => event === null).map(({ raw }) => raw);
     const campaigns = await this.fetchCampaigns(events);
 
@@ -367,25 +377,9 @@ export class Indexer {
   private async fetchCampaigns(events: AidlineEvent[]) {
     const ids = new Set<bigint>();
     for (const ev of events) if ('campaignId' in ev) ids.add(ev.campaignId);
-    const entries = (
-      await Promise.all(
-        [...ids].map(async (id) => {
-          const campaign = await this.opts.contract.getCampaign(id);
-          if (!['active', 'completed', 'cancelled'].includes(campaign.status)) {
-            this.opts.log.warn(
-              { campaignId: id.toString(), status: campaign.status },
-              'skipping campaign with unknown contract status',
-            );
-            return null;
-          }
-          return [id, campaign] as const;
-        }),
-      )
-    ).filter(
-      (entry): entry is readonly [bigint, Awaited<ReturnType<ContractReader['getCampaign']>>] =>
-        entry !== null,
-    );
-    return new Map(entries);
+    // Campaigns that cannot be read, or that report a status this indexer does not know, are left
+    // out. Their events are parked and retried instead of stalling the whole page.
+    return this.readCampaigns([...ids]);
   }
 
   /**
@@ -457,7 +451,16 @@ export class Indexer {
         while (next < ids.length) {
           const id = ids[next++]!;
           try {
-            results.set(id, await this.opts.contract.getCampaign(id));
+            const campaign = await this.opts.contract.getCampaign(id);
+            if (KNOWN_STATUSES.includes(campaign.status)) {
+              results.set(id, campaign);
+            } else if (!this.warnedCampaigns.has(id.toString())) {
+              this.opts.log.warn(
+                { campaignId: id.toString(), status: campaign.status },
+                'skipping campaign with unknown contract status',
+              );
+              this.warnedCampaigns.add(id.toString());
+            }
           } catch (err) {
             if (!this.warnedCampaigns.has(id.toString())) {
               this.opts.log.warn(

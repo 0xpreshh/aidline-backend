@@ -1,4 +1,13 @@
 {
+  "admin_changes": {
+    "event_id": "text",
+    "contract_id": "text",
+    "admin": "text",
+    "action": "text",
+    "ledger": "integer",
+    "tx_hash": "text",
+    "created_at": "timestamp with time zone"
+  },
   "campaign_metadata": {
     "id": "uuid",
     "title": "text",
@@ -36,7 +45,10 @@
     "created_at": "timestamp with time zone",
     "updated_at": "timestamp with time zone",
     "ttl_extended_ledger": "integer",
-    "created_event_id": "text"
+    "created_event_id": "text",
+    "cancelled_ledger": "integer",
+    "cancelled_tx_hash": "text",
+    "cancelled_at": "timestamp with time zone"
   },
   "daily_stats_snapshots": {
     "snapshot_date": "date",
@@ -81,6 +93,15 @@
     "published_at": "timestamp with time zone",
     "raw": "jsonb",
     "fetched_at": "timestamp with time zone"
+  },
+  "indexed_events": {
+    "event_id": "text",
+    "contract_id": "text",
+    "event_type": "text",
+    "ledger": "integer",
+    "tx_hash": "text",
+    "payload": "jsonb",
+    "created_at": "timestamp with time zone"
   },
   "indexer_state": {
     "id": "integer",

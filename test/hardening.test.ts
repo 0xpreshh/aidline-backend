@@ -431,13 +431,19 @@ describe('GET /metrics', () => {
   });
 
   it('counts requests by route pattern, not by raw URL', async () => {
+    // Other tests in this file share the app, so compare the counter before and after.
+    const counted = (text: string) =>
+      Number(
+        /aidline_http_requests_total\{method="GET",route="\/campaigns\/:id",status="404"\} (\d+)/.exec(
+          text,
+        )?.[1] ?? 0,
+      );
+    const before = counted((await app.inject({ url: '/metrics' })).body);
     await app.inject({ url: '/campaigns/123456' });
     await app.inject({ url: '/campaigns/654321' });
     const { body } = await app.inject({ url: '/metrics' });
 
-    expect(body).toMatch(
-      /aidline_http_requests_total\{method="GET",route="\/campaigns\/:id",status="\d+"\} 2/,
-    );
+    expect(counted(body) - before).toBe(2);
     expect(body).not.toContain('123456');
     expect(body).toContain('aidline_http_request_duration_seconds_bucket');
   });

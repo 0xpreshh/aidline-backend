@@ -112,13 +112,18 @@ describe('error handler', () => {
     expect(res.json()).toEqual({
       error: 'request_error',
       message: 'Campaign has already closed',
+      requestId: res.headers['x-request-id'],
     });
   });
 
   it('replies with a generic 500 and does not leak the thrown message', async () => {
     const res = await app.inject({ url: '/test/crash' });
     expect(res.statusCode).toBe(500);
-    expect(res.json()).toEqual({ error: 'internal_error', message: 'Something went wrong' });
+    expect(res.json()).toEqual({
+      error: 'internal_error',
+      message: 'Something went wrong',
+      requestId: res.headers['x-request-id'],
+    });
     expect(res.body).not.toContain('hunter2');
   });
 });

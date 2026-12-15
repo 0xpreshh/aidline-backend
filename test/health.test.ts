@@ -88,7 +88,9 @@ describe('liveness and readiness', () => {
   });
 
   it('reports stale sync even if ledger lag remains zero', async () => {
-    await db.query("UPDATE indexer_state SET latest_ledger = last_ledger, updated_at = now() - interval '2 hours' WHERE id = 1");
+    await db.query(
+      "UPDATE indexer_state SET latest_ledger = last_ledger, updated_at = now() - interval '2 hours' WHERE id = 1",
+    );
     const res = await app.inject({ url: '/health' });
     expect(res.json()).toMatchObject({ lagLedgers: 0, stale: true });
     expect(res.json().secondsSinceSync).toBeGreaterThanOrEqual(7200);

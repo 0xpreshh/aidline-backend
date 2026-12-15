@@ -93,19 +93,24 @@ describe('POST /proofs magic byte checks', () => {
 
 describe('immutable cache headers', () => {
   it('sets long immutable cache headers on successful proof and upload responses', async () => {
+    // A fresh app: the tests above use up the 10 per minute upload limit of the shared one.
+    const fresh = await setupApp();
+    await seedCampaign(fresh.db);
     const content = Buffer.concat([MAGIC['image/png'], Buffer.from('PNGDATA')]);
     const { payload, headers } = upload('image/png', content, 'evidence.png');
-    const created = await app.inject({ method: 'POST', url: '/proofs', payload, headers });
+    const created = await fresh.app.inject({ method: 'POST', url: '/proofs', payload, headers });
     expect(created.statusCode).toBe(201);
     const proof = created.json() as { id: string; files: { url: string }[] };
 
-    const proofRes = await app.inject({ url: `/proofs/${proof.id}` });
+    const proofRes = await fresh.app.inject({ url: `/proofs/${proof.id}` });
     expect(proofRes.statusCode).toBe(200);
     expect(proofRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
 
-    const fileRes = await app.inject({ url: new URL(proof.files[0]!.url).pathname });
+    const fileRes = await fresh.app.inject({ url: new URL(proof.files[0]!.url).pathname });
     expect(fileRes.statusCode).toBe(200);
     expect(fileRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    await fresh.app.close();
+    await fresh.db.end();
   });
 
   it('does not set long immutable cache headers on missing proof or upload', async () => {

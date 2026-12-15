@@ -30,6 +30,20 @@ export function isConnectionError(err: unknown): boolean {
   return typeof code === 'string' && CONNECTION_ERROR_CODES.has(code);
 }
 
-export function createPool(connectionString: string): Db {
-  return new pg.Pool({ connectionString, max: 10 });
+export interface PoolOptions {
+  /** Maximum connections in the pool (DATABASE_POOL_MAX). */
+  max?: number;
+  /** Cancels any query running longer than this (DATABASE_STATEMENT_TIMEOUT_MS). 0 disables it. */
+  statementTimeoutMs?: number;
+}
+
+export function createPool(connectionString: string, options: PoolOptions = {}): Db {
+  const { max = 10, statementTimeoutMs } = options;
+  return new pg.Pool({
+    connectionString,
+    max,
+    ...(statementTimeoutMs && statementTimeoutMs > 0
+      ? { statement_timeout: statementTimeoutMs }
+      : {}),
+  });
 }

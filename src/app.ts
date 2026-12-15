@@ -99,7 +99,8 @@ export async function buildApp(
     logger,
     genReqId: (req) => {
       const incomingId = req.headers['x-request-id'];
-      return typeof incomingId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(incomingId)
+      return typeof incomingId === 'string' &&
+        /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(incomingId)
         ? incomingId
         : randomUUID();
     },
@@ -109,6 +110,7 @@ export async function buildApp(
   app.decorate('config', config);
   app.decorate('cache', new ResponseCache());
   app.decorate('storage', createStorage(config));
+  app.decorate('streams', new EventStreamHub(config.STREAM_MAX_CLIENTS));
   // Routes validate input with zod. The JSON schemas on routes exist for the OpenAPI document
   // and response serialization, so Fastify must not validate with them as well.
   app.setValidatorCompiler(() => () => true);
@@ -191,20 +193,22 @@ export async function buildApp(
       .send(object.body);
   });
 
-  app.setErrorHandler((err, _req, reply) => {
+  app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) {
       return reply.code(400).send({
         error: 'validation_error',
         message: 'Request is invalid',
         issues: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        requestId: req.id,
       });
     }
     if (isConnectionError(err)) {
       app.log.error(err);
-      return reply
-        .code(503)
-        .header('Retry-After', DATABASE_RETRY_AFTER_SECONDS)
-        .send({ error: 'unavailable', message: 'Database unavailable, try again later' });
+      return reply.code(503).header('Retry-After', DATABASE_RETRY_AFTER_SECONDS).send({
+        error: 'unavailable',
+        message: 'Database unavailable, try again later',
+        requestId: req.id,
+      });
     }
     const status = (err as { statusCode?: number }).statusCode ?? 500;
     if (status >= 500) app.log.error(err);
@@ -214,11 +218,13 @@ export async function buildApp(
       return reply.code(429).send({
         error: 'rate_limited',
         message: (err as Error).message || 'Too many requests',
+        requestId: req.id,
       });
     }
     return reply.code(status).send({
       error: status >= 500 ? 'internal_error' : 'request_error',
       message: status >= 500 ? 'Something went wrong' : (err as Error).message,
+      requestId: req.id,
     });
   });
 

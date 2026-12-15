@@ -68,6 +68,10 @@ Default Node.js process metrics (`process_*`, `nodejs_*`) are included. Scrapes 
 
 `/metrics` is unauthenticated and exposes operational data. In production, restrict it at your proxy or network layer.
 
+### `GET /admin`
+
+The contract admins the indexer has seen, as `admins` (current addresses), and `changes` (every recorded addition or removal with its ledger and transaction, oldest first).
+
 ### `GET /config`
 
 Network details the frontend needs: `network`, `networkPassphrase`, `rpcUrl`, `contractId`, `tokenId`.
@@ -446,6 +450,7 @@ data: {"campaignId":"0","actor":"G...","amount":"500","milestoneIndex":null,"txH
 **Limits**: at most `STREAM_MAX_CLIENTS` streams (default 100) are open at once. Above that the API answers `503` with `Retry-After: 5` and error `too_many_streams`. The stream closes cleanly when the server shuts down.
 
 **Scope**: the stream is served by the same process that runs the indexer. Events the indexer parks while waiting for a campaign read are sent when that campaign resolves, and remain available to resumed clients from the database.
+
 ## Alerts
 
 ### `GET /alerts`

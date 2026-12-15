@@ -38,7 +38,9 @@ export async function migrate(db: Db, log: (msg: string) => void = console.log):
   } finally {
     try {
       await client.query('RESET statement_timeout');
-    } catch {}
+    } catch {
+      // The connection is being released anyway; a failed reset must not hide the real error.
+    }
     try {
       await client.query('SELECT pg_advisory_unlock($1, $2)', [LOCK_KEY_1, LOCK_KEY_2]);
     } finally {
@@ -49,7 +51,7 @@ export async function migrate(db: Db, log: (msg: string) => void = console.log):
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = loadConfig();
-  const db = createPool(config.DATABASE_URL, config.DATABASE_POOL_MAX);
+  const db = createPool(config.DATABASE_URL, { max: config.DATABASE_POOL_MAX });
   migrate(db)
     .then(() => db.end())
     .catch((err) => {

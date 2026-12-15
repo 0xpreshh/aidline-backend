@@ -56,13 +56,14 @@ export async function getPlatformStats(db: Db): Promise<PlatformStats> {
 export async function snapshotStats(db: Db, date?: string): Promise<boolean> {
   // Default to today's UTC date in ISO format (YYYY-MM-DD).
   const snapshotDate = date ?? new Date().toISOString().slice(0, 10);
-  const stats = await getPlatformStats(db);
-
+  // One statement built from the same query as GET /stats, so the two can never diverge.
   const result = await db.query(
     `INSERT INTO daily_stats_snapshots
        (snapshot_date, campaigns, active_campaigns, total_donated,
         total_released, total_refunded, donors, verifiers, milestones_verified)
-     VALUES ($1::date, $2, $3, $4, $5, $6, $7, $8, $9)
+     SELECT $1::date, s.campaigns, s."activeCampaigns", s."totalDonated", s."totalReleased",
+            s."totalRefunded", s.donors, s.verifiers, s."milestonesVerified"
+     FROM (${STATS_QUERY}) s
      ON CONFLICT (snapshot_date) DO UPDATE SET
        campaigns = EXCLUDED.campaigns,
        active_campaigns = EXCLUDED.active_campaigns,
@@ -72,17 +73,7 @@ export async function snapshotStats(db: Db, date?: string): Promise<boolean> {
        donors = EXCLUDED.donors,
        verifiers = EXCLUDED.verifiers,
        milestones_verified = EXCLUDED.milestones_verified`,
-    [
-      snapshotDate,
-      stats.campaigns,
-      stats.activeCampaigns,
-      stats.totalDonated,
-      stats.totalReleased,
-      stats.totalRefunded,
-      stats.donors,
-      stats.verifiers,
-      stats.milestonesVerified,
-    ],
+    [snapshotDate],
   );
 
   return (result.rowCount ?? 0) > 0;
