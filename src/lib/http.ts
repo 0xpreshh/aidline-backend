@@ -29,11 +29,9 @@ export const JSON_BODY_LIMIT = 64 * 1024;
 
 export function notFound(reply: FastifyReply, what: string) {
   const requestId = reply.request?.id;
-  return reply
-    .code(404)
-    .send({
-      error: 'not_found',
-      message: `${what} not found`,
-      ...(requestId ? { requestId } : {}),
-    });
+  return reply.code(404).send({
+    error: 'not_found',
+    message: `${what} not found`,
+    ...(requestId ? { requestId } : {}),
+  });
 }
