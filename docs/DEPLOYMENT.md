@@ -109,11 +109,11 @@ A `200` means the file is present; a `404` means the local disk was wiped. You c
 
 ### Options
 
-Until proof files move to object storage (tracked as open issue #5), choose one of these:
+On a host with a disposable filesystem, choose one of these:
 
 1. **Attach a persistent disk** to the service and point `UPLOAD_DIR` at a directory on it. On Render, add a persistent disk in the service settings, mount it (for example at `/data`) and set `UPLOAD_DIR=/data/uploads`. A persistent disk survives redeploys, but it is not a backup, so snapshot it as well. This is the quickest fix and needs no code changes.
-2. **Use object storage** (S3, Cloudflare R2 or similar) so the URI emitted on chain points at durable, off-instance storage. This is issue #5 and requires a code change; follow it if proofs need to be durable without managing a disk.
-3. **Pin the evidence elsewhere** (for example on IPFS) and pass that URI to `approve_milestone` instead of the URI returned by `POST /proofs`. The upload endpoint still writes to local disk, so this only helps for proofs you publish yourself, but it does leave a durable URI on chain.
+2. **Use object storage** (S3, Cloudflare R2 or similar) with `STORAGE_DRIVER=s3`, so the files live off the instance. The URLs stay under `PUBLIC_BASE_URL/uploads/`, so URIs already on chain keep working once the files are copied over. See [STORAGE.md](STORAGE.md) for the settings and a worked example.
+3. **Pin the evidence elsewhere** (for example on IPFS) and pass that URI to `approve_milestone` instead of the URI returned by `POST /proofs`. The upload endpoint still stores files through the configured driver, so this only helps for proofs you publish yourself, but it does leave a durable URI on chain.
 
 ## Going to mainnet
 
