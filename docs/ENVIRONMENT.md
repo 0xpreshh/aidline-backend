@@ -83,6 +83,17 @@ Either driver serves files from `${PUBLIC_BASE_URL}/uploads/<key>`, so proof URI
 | `STREAM_MAX_CLIENTS`  | `100`   | Open `GET /events` streams allowed at once. Extra requests get 503 |
 | `STREAM_HEARTBEAT_MS` | `15000` | Heartbeat interval on idle `GET /events` streams (minimum 1000)    |
 
+## TTL keeper
+
+| Variable                       | Default   | Notes                                                                                                   |
+| ------------------------------ | --------- | ------------------------------------------------------------------------------------------------------- |
+| `AIDLINE_KEEPER_SECRET`        | empty     | Secret key of the funded account that signs TTL extension transactions. See [KEEPER.md](KEEPER.md)      |
+| `CAMPAIGN_TTL_LEDGERS`         | `172800`  | Expected storage TTL the contract grants each campaign. Must match the value compiled into the contract |
+| `KEEPER_TTL_THRESHOLD_LEDGERS` | `7200`    | Ledgers before expiry at which the keeper starts extending (~10 hours at 5 s per ledger)                |
+| `KEEPER_INTERVAL_MS`           | `3600000` | How often the TTL sweep runs in milliseconds (minimum `60000`)                                          |
+
+If `AIDLINE_KEEPER_SECRET` is empty, every extension attempt is logged as an error and no campaign TTLs are extended. See [KEEPER.md](KEEPER.md) for how to create and fund the keeper key.
+
 ## Why the `AIDLINE_` prefix
 
 The Stellar CLI reads `STELLAR_*` variables from `.env`. Sharing those names would make CLI commands run from this folder fail, so Aidline settings use their own prefix.
