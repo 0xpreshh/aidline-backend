@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import type { rpc } from '@stellar/stellar-sdk';
+import { Keypair, type rpc } from '@stellar/stellar-sdk';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildApp } from '../src/app.js';
@@ -10,7 +10,7 @@ import type { Db } from '../src/db/pool.js';
 import { Indexer, type EventSource } from '../src/indexer/indexer.js';
 import type { ChainCampaign } from '../src/stellar/contract.js';
 import { httpSend, processDueDeliveries, type SendResult } from '../src/webhooks/dispatcher.js';
-import { chainCampaign, CONTRACT_ID, events, resetDb, setupApp } from './helpers.js';
+import { chainCampaign, CONTRACT_ID, events, resetDb, setupApp, signRequest } from './helpers.js';
 
 const { app, db } = (await setupApp()) as {
   app: Awaited<ReturnType<typeof buildApp>>;
@@ -33,8 +33,8 @@ class FakeChain implements EventSource {
   }
 }
 
-async function seedCampaign(id = 7n) {
-  const campaign = chainCampaign({ id });
+async function seedCampaign(id = 7n, creator = Keypair.random()) {
+  const campaign = chainCampaign({ id, creator: creator.publicKey() });
   await db.query(
     `INSERT INTO campaigns (id, creator, beneficiary, verifier, kind, metadata_uri, goal,
        deadline, milestones, status, created_ledger, created_at)
@@ -54,7 +54,7 @@ async function seedCampaign(id = 7n) {
       100,
     ],
   );
-  return campaign;
+  return { campaign, creator };
 }
 
 async function indexRelease(
@@ -82,9 +82,12 @@ async function indexRelease(
 const log = { info: () => {}, warn: () => {}, error: () => {} };
 
 describe('webhook subscriptions', () => {
+  let creatorKeypair: Keypair;
+
   beforeEach(async () => {
     await resetDb(db);
-    await seedCampaign();
+    creatorKeypair = Keypair.random();
+    await seedCampaign(7n, creatorKeypair);
   });
 
   afterAll(async () => {
@@ -130,12 +133,41 @@ describe('webhook subscriptions', () => {
       ).statusCode,
     ).toBe(404);
 
-    const list = (await app.inject({ url: '/campaigns/7/webhooks' })).json();
+    // The creator can list subscriptions; the URL must not appear in the response.
+    const listHeaders = signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' });
+    const list = (
+      await app.inject({ url: '/campaigns/7/webhooks', headers: listHeaders })
+    ).json();
     expect(list.items).toHaveLength(1);
+    expect(list.items[0]).not.toHaveProperty('url');
+    expect(list.items[0]).toMatchObject({ campaignId: '7' });
 
     const removed = await app.inject({ method: 'DELETE', url: `/webhooks/${subscription.id}` });
     expect(removed.statusCode).toBe(204);
-    expect((await app.inject({ url: '/campaigns/7/webhooks' })).json().items).toHaveLength(0);
+
+    const listHeaders2 = signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' });
+    expect(
+      (await app.inject({ url: '/campaigns/7/webhooks', headers: listHeaders2 })).json().items,
+    ).toHaveLength(0);
+  });
+
+  it('rejects an unsigned request to list webhook subscriptions', async () => {
+    const res = await app.inject({ url: '/campaigns/7/webhooks' });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('rejects a stranger listing webhook subscriptions', async () => {
+    const stranger = Keypair.random();
+    const headers = signRequest(stranger, 'webhooks:list', { campaignId: '7' });
+    const res = await app.inject({ url: '/campaigns/7/webhooks', headers });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('rejects a creator listing subscriptions for a different campaign', async () => {
+    // creatorKeypair owns campaign 7; signing for campaign 8 should be rejected.
+    const headers = signRequest(creatorKeypair, 'webhooks:list', { campaignId: '8' });
+    const res = await app.inject({ url: '/campaigns/7/webhooks', headers });
+    expect(res.statusCode).toBe(403);
   });
 
   it('enqueues exactly one delivery per release, even when the event is replayed', async () => {
@@ -201,17 +233,45 @@ describe('webhook subscriptions', () => {
       url: '/campaigns/7/webhooks',
       payload: { url: 'https://example.org/hook' },
     });
-    await indexRelease(chainCampaign({ id: 7n }));
+    await indexRelease(chainCampaign({ id: 7n, creator: creatorKeypair.publicKey() }));
     await processDueDeliveries(db, async () => ({ ok: false, error: 'down' }), log, 1);
     const row = (await db.query('SELECT status, attempts FROM webhook_deliveries')).rows[0];
     expect(row).toMatchObject({ status: 'failed', attempts: 1 });
+    const subId = (await db.query('SELECT subscription_id FROM webhook_deliveries')).rows[0]
+      .subscription_id as string;
+    const deliveriesHeaders = signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' });
     expect(
       (
         await app.inject({
-          url: `/webhooks/${(await db.query('SELECT subscription_id FROM webhook_deliveries')).rows[0].subscription_id}/deliveries`,
+          url: `/webhooks/${subId}/deliveries`,
+          headers: deliveriesHeaders,
         })
       ).json().items[0].lastError,
     ).toBe('down');
+  });
+
+  it('rejects an unsigned request to read delivery history', async () => {
+    const sub = await app.inject({
+      method: 'POST',
+      url: '/campaigns/7/webhooks',
+      payload: { url: 'https://example.org/hook' },
+    });
+    const { id } = sub.json() as { id: string };
+    const res = await app.inject({ url: `/webhooks/${id}/deliveries` });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('rejects a stranger reading delivery history', async () => {
+    const sub = await app.inject({
+      method: 'POST',
+      url: '/campaigns/7/webhooks',
+      payload: { url: 'https://example.org/hook' },
+    });
+    const { id } = sub.json() as { id: string };
+    const stranger = Keypair.random();
+    const headers = signRequest(stranger, 'webhooks:list', { campaignId: '7' });
+    const res = await app.inject({ url: `/webhooks/${id}/deliveries`, headers });
+    expect(res.statusCode).toBe(403);
   });
 
   it('posts the payload to a fake local receiver when private URLs are allowed', async () => {
