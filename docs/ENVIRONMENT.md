@@ -60,6 +60,8 @@ For a hosted provider such as Neon, append `?sslmode=require` to the connection 
 
 Either driver serves files from `${PUBLIC_BASE_URL}/uploads/<key>`, so proof URIs written on chain remain valid after a migration. No npm dependency is added: requests are signed with AWS Signature V4 using `node:crypto`.
 
+[STORAGE.md](STORAGE.md) explains what each driver needs, how requests are addressed, a worked Cloudflare R2 setup and how to move from local disk to a bucket.
+
 ## GDACS alerts
 
 | Variable         | Default                             | Notes                                             |

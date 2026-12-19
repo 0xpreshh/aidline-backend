@@ -62,17 +62,28 @@ async function main() {
   });
   await migrate(db);
 
-  const app = await buildApp(config, db, {
-    logger: process.stdout.isTTY ? { transport: { target: 'pino-pretty' } } : true,
-  });
+  // Read only contract calls are simulations, so the API can use them even when the
+  // indexer is turned off. Without a contract id, `/verifiers/:address` simply omits
+  // the on chain statistics.
+  const server = config.AIDLINE_CONTRACT_ID
+    ? new rpc.Server(config.AIDLINE_RPC_URL, {
+        allowHttp: config.AIDLINE_RPC_URL.startsWith('http://'),
+      })
+    : null;
+  const reader = server
+    ? new AidlineContract(server, config.AIDLINE_CONTRACT_ID, config.networkPassphrase)
+    : undefined;
+
+  const app = await buildApp(
+    config,
+    db,
+    { logger: process.stdout.isTTY ? { transport: { target: 'pino-pretty' } } : true },
+    { verifierStats: reader },
+  );
 
   let indexer: Indexer | null = null;
   let keeperTimer: NodeJS.Timeout | null = null;
-  if (config.INDEXER_ENABLED && config.AIDLINE_CONTRACT_ID) {
-    const server = new rpc.Server(config.AIDLINE_RPC_URL, {
-      allowHttp: config.AIDLINE_RPC_URL.startsWith('http://'),
-    });
-
+  if (config.INDEXER_ENABLED && server && reader) {
     if (config.AIDLINE_KEEPER_SECRET) {
       try {
         const keeper = Keypair.fromSecret(config.AIDLINE_KEEPER_SECRET);
@@ -97,7 +108,7 @@ async function main() {
     indexer = new Indexer({
       db,
       source: server,
-      contract: new AidlineContract(server, config.AIDLINE_CONTRACT_ID, config.networkPassphrase),
+      contract: reader,
       contractId: config.AIDLINE_CONTRACT_ID,
       contractIds: contractIds(config),
       startLedger: config.INDEXER_START_LEDGER,

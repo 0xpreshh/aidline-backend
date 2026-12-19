@@ -4,6 +4,73 @@ import { z } from 'zod';
 import { verifySignedRequest } from '../lib/auth.js';
 import { JSON_BODY_LIMIT, pagination, stellarAddress, writeRateLimits } from '../lib/http.js';
 import { amount, errorResponse, nullableDateTime, nullableString } from '../lib/openapi.js';
+import type { VerifierStatsReader } from '../stellar/contract.js';
+
+/** How long one `verifier_stats` read is reused. Short, because approvals land on chain. */
+export const CONTRACT_STATS_TTL_MS = 30_000;
+/** A slow RPC must not hold up the profile; past this the statistics are left out. */
+export const CONTRACT_STATS_TIMEOUT_MS = 3_000;
+/** Bounds memory: every address is a valid path, so keys come from clients. */
+const CONTRACT_STATS_MAX_ENTRIES = 1_000;
+
+/** `verifier_stats` as the API returns it. The slashed total is an amount, so a string. */
+export interface ContractStats {
+  campaignsAssigned: number;
+  milestonesApproved: number;
+  campaignsCompleted: number;
+  campaignsCancelled: number;
+  totalSlashed: string;
+}
+
+/**
+ * #289: reads a verifier's statistics from the contract and keeps each result for a short
+ * time. A failed or slow read resolves to null, so the caller can leave the field out; the
+ * null is cached too, so an RPC outage costs one slow read per address per TTL rather than
+ * one per request. Concurrent requests for the same address share one read.
+ */
+export function contractStatsCache(
+  reader: VerifierStatsReader,
+  onError: (err: unknown, address: string) => void,
+  { ttlMs = CONTRACT_STATS_TTL_MS, timeoutMs = CONTRACT_STATS_TIMEOUT_MS } = {},
+) {
+  const entries = new Map<string, { value: Promise<ContractStats | null>; expiresAt: number }>();
+
+  async function read(address: string): Promise<ContractStats | null> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const stats = await Promise.race([
+        reader.getVerifierStats(address),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`verifier_stats timed out after ${timeoutMs}ms`)),
+            timeoutMs,
+          );
+        }),
+      ]);
+      return { ...stats, totalSlashed: stats.totalSlashed.toString() };
+    } catch (err) {
+      onError(err, address);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return (address: string): Promise<ContractStats | null> => {
+    const now = Date.now();
+    const hit = entries.get(address);
+    if (hit && now < hit.expiresAt) return hit.value;
+    entries.delete(address);
+    if (entries.size >= CONTRACT_STATS_MAX_ENTRIES) {
+      // Maps iterate in insertion order, so the first key is the oldest entry.
+      const oldest = entries.keys().next().value;
+      if (oldest !== undefined) entries.delete(oldest);
+    }
+    const value = read(address);
+    entries.set(address, { value, expiresAt: now + ttlMs });
+    return value;
+  };
+}
 
 const application = z.strictObject({
   address: stellarAddress,
@@ -32,6 +99,12 @@ const verifierSummary = {
  * on chain by the admin. The indexer keeps `active` in sync.
  */
 export async function verifierRoutes(app: FastifyInstance) {
+  const contractStats = app.verifierStats
+    ? contractStatsCache(app.verifierStats, (err, address) =>
+        app.log.warn({ err, address }, 'verifier_stats read failed, omitting contract stats'),
+      )
+    : null;
+
   app.get(
     '/verifiers',
     {
@@ -114,13 +187,19 @@ export async function verifierRoutes(app: FastifyInstance) {
 
   app.get('/verifiers/:address', async (req) => {
     const { address } = z.object({ address: stellarAddress }).parse(req.params);
-    const { rows } = await app.db.query(
-      `SELECT address, active, org_name AS "orgName", website, country, description,
-              applied_at AS "appliedAt", bond_amount AS "bondAmount", ever_slashed AS "everSlashed", deregistered_at AS "deregisteredAt"
-       FROM verifiers WHERE address = $1`,
-      [address],
-    );
-    return rows[0] ?? { address, active: false, orgName: null };
+    const [{ rows }, stats] = await Promise.all([
+      app.db.query(
+        `SELECT address, active, org_name AS "orgName", website, country, description,
+                applied_at AS "appliedAt", bond_amount AS "bondAmount", ever_slashed AS "everSlashed", deregistered_at AS "deregisteredAt"
+         FROM verifiers WHERE address = $1`,
+        [address],
+      ),
+      contractStats ? contractStats(address) : null,
+    ]);
+    const profile = rows[0] ?? { address, active: false, orgName: null };
+    // #289: the contract's own counts, which do not drift after gap recovery. Left out
+    // when no contract is configured or the read failed, so the profile still loads.
+    return stats ? { ...profile, contractStats: stats } : profile;
   });
 
   app.post(

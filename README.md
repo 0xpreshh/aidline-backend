@@ -97,7 +97,7 @@ Generated account keys are saved to `.seed-accounts.json`, which is gitignored. 
 
 [`render.yaml`](render.yaml) describes the API for [Render](https://render.com). The database is external (the demo uses [Neon](https://neon.tech)), because Render's free Postgres expires after 30 days. Create a new Blueprint from this repo and fill in `DATABASE_URL`, `PUBLIC_BASE_URL` (the service URL), `CORS_ORIGINS` (the frontend URL), `AIDLINE_CONTRACT_ID` and `INDEXER_START_LEDGER`. See [Deployment](docs/DEPLOYMENT.md). The `Dockerfile` works on any container host.
 
-Proof uploads are stored on local disk, which is not persistent on the free Render plan. See [Proof file storage](docs/DEPLOYMENT.md#proof-file-storage) for how to check for missing files and the options (a persistent disk or the object-storage work in issue #5).
+Proof uploads are stored on local disk by default, which is not persistent on the free Render plan. See [Proof file storage](docs/DEPLOYMENT.md#proof-file-storage) for how to check for missing files, and [STORAGE.md](docs/STORAGE.md) for moving them to S3 compatible storage with `STORAGE_DRIVER=s3`.
 
 ## Documentation
 
@@ -106,6 +106,7 @@ Proof uploads are stored on local disk, which is not persistent on the free Rend
 - [Glossary](docs/GLOSSARY.md): plain-language meanings of the terms used in the code and docs
 - [Deployment](docs/DEPLOYMENT.md): Render, Docker, mainnet checklist, troubleshooting
 - [Environment variables](docs/ENVIRONMENT.md): every setting, its default and what it does
+- [Proof storage](docs/STORAGE.md): local disk or S3 compatible storage, every setting and a worked R2 example
 - [Decision records](docs/adr/README.md): why the backend is built the way it is
 - [Roadmap](ROADMAP.md)
 - [Contributing](CONTRIBUTING.md)

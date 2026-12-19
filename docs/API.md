@@ -123,7 +123,9 @@ Snapshots are taken once per UTC day. `snapshotDate` is the UTC date of the snap
 
 ### `GET /campaigns`
 
-Query: `q` (full text search), `kind` (`emergency` | `climate`), `status` (`active` | `completed` | `cancelled` | `expired`), `creator`, `verifier`, `limit` (max 100), `offset`.
+Query: `q` (full text search), `kind` (`emergency` | `climate`), `status` (`active` | `completed` | `cancelled` | `expired`), `creator`, `verifier`, `matching` (`true` | `false`), `limit` (max 100), `offset`.
+
+`matching=true` returns only campaigns with an active sponsor pool, so donors can find gifts that will be matched. A pool is active when its sponsor has not had the unused balance returned and the indexed matches have not used up the deposit. `matching=false` returns the campaigns without one. Leave it out to ignore pools. Any other value is a `400`. The contract only matches donations while a campaign is open, so combine it with `status=active` to list campaigns a donor can still give to and be matched. See `GET /campaigns/:id/sponsor-pool` for a pool's balances.
 
 When `q` is provided, campaigns are full-text searched across their title, summary, location, and organizer. Results are ranked deterministically by relevance (matches in title rank higher than matches in summary, etc), followed by newest first. When `q` is absent, results are just newest first.
 
@@ -372,6 +374,22 @@ Verifiers that are active on chain, with their profile when one exists.
 ### `GET /verifiers/:address`
 
 Profile and on chain status for one address.
+
+When the API has a contract configured (`AIDLINE_CONTRACT_ID`), the response also has `contractStats`, read from the contract's `verifier_stats`:
+
+```json
+{
+  "contractStats": {
+    "campaignsAssigned": 3,
+    "milestonesApproved": 7,
+    "campaignsCompleted": 1,
+    "campaignsCancelled": 1,
+    "totalSlashed": "0"
+  }
+}
+```
+
+These are the chain's own counts, so they stay right when the indexed history has had to recover from a gap. `totalSlashed` is an amount in stroops, as a string. Each address's statistics are cached for 30 seconds. If the contract read fails or takes longer than 3 seconds, `contractStats` is left out and the rest of the profile is returned as usual. An address with no history on chain has all zeros.
 
 ### `GET /verifiers/:address/campaigns`
 

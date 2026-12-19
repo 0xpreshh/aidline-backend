@@ -1,5 +1,6 @@
 import {
   Account,
+  Address,
   BASE_FEE,
   contract,
   Contract,
@@ -33,12 +34,29 @@ export interface ContractReader {
   getCampaignCount?: () => Promise<bigint>;
 }
 
+/**
+ * A verifier's track record as the contract keeps it, from `verifier_stats`.
+ * The chain counts every approval itself, so these numbers stay right even
+ * when the indexer had to recover from a gap in the event history.
+ */
+export interface ChainVerifierStats {
+  campaignsAssigned: number;
+  milestonesApproved: number;
+  campaignsCompleted: number;
+  campaignsCancelled: number;
+  totalSlashed: bigint;
+}
+
+export interface VerifierStatsReader {
+  getVerifierStats(verifier: string): Promise<ChainVerifierStats>;
+}
+
 /** The write side of the contract, used by the TTL keeper. */
 export interface ContractTtlExtender {
   extendCampaignTtl(id: bigint): Promise<void>;
 }
 
-export class AidlineContract implements ContractReader, ContractTtlExtender {
+export class AidlineContract implements ContractReader, ContractTtlExtender, VerifierStatsReader {
   private readonly contract: Contract;
 
   constructor(
@@ -53,6 +71,12 @@ export class AidlineContract implements ContractReader, ContractTtlExtender {
   async getCampaign(id: bigint): Promise<ChainCampaign> {
     const raw = await this.read('get_campaign', nativeToScVal(id, { type: 'u64' }));
     return parseCampaign(raw);
+  }
+
+  /** The contract returns all zeros for an address that has never verified anything. */
+  async getVerifierStats(verifier: string): Promise<ChainVerifierStats> {
+    const raw = await this.read('verifier_stats', new Address(verifier).toScVal());
+    return parseVerifierStats(raw);
   }
 
   /**
@@ -131,5 +155,26 @@ export function parseCampaign(raw: unknown): ChainCampaign {
     raised: BigInt(c.raised as bigint),
     released: BigInt(c.released as bigint),
     status: variant(c.status) as ChainCampaign['status'],
+  };
+}
+
+export function parseVerifierStats(raw: unknown): ChainVerifierStats {
+  if (!raw || typeof raw !== 'object') throw new Error('verifier_stats did not return a struct');
+  const s = raw as Record<string, unknown>;
+  // u32 fields decode as numbers and the i128 as a bigint. Anything else means
+  // the contract and this parser disagree, which must not turn into NaN.
+  const field = (name: string): bigint => {
+    const value = s[name];
+    if (typeof value !== 'number' && typeof value !== 'bigint') {
+      throw new Error(`verifier_stats is missing ${name}`);
+    }
+    return BigInt(value);
+  };
+  return {
+    campaignsAssigned: Number(field('campaigns_assigned')),
+    milestonesApproved: Number(field('milestones_approved')),
+    campaignsCompleted: Number(field('campaigns_completed')),
+    campaignsCancelled: Number(field('campaigns_cancelled')),
+    totalSlashed: field('total_slashed'),
   };
 }
