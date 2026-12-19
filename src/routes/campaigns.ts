@@ -64,7 +64,32 @@ const listQuery = pagination.extend({
     .transform((v) => v || undefined),
   // #9: sort order
   sort: z.enum(['newest', 'ending_soon', 'most_funded']).default('newest'),
+  // #290: `true` keeps campaigns with an active sponsor pool, `false` keeps the rest.
+  matching: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
 });
+
+/**
+ * #290: a campaign has an active sponsor pool when some sponsor's deposit has not been
+ * returned and still has money left to match. The contract allows one pool per sponsor
+ * per campaign, marks it `Returned` when the unused balance goes back, and stops
+ * matching once `remaining` reaches zero, so this mirrors its `SponsorPoolStatus::Active`
+ * plus a non-zero balance from the indexed events.
+ */
+const ACTIVE_POOL_SQL = `EXISTS (
+  SELECT 1 FROM sponsor_pool_deposits d
+  WHERE d.campaign_id = c.id
+    AND NOT EXISTS (
+      SELECT 1 FROM sponsor_pool_returns r
+      WHERE r.campaign_id = d.campaign_id AND r.sponsor = d.sponsor
+    )
+    AND d.amount > COALESCE((
+      SELECT sum(mt.matched_amount) FROM sponsor_pool_matches mt
+      WHERE mt.campaign_id = d.campaign_id AND mt.sponsor = d.sponsor
+    ), 0)
+)`;
 
 // "expired" is not stored: it is an active campaign whose deadline has passed.
 const STATUS_SQL = `CASE WHEN c.status = 'active' AND c.deadline < now() THEN 'expired' ELSE c.status END`;
@@ -177,6 +202,8 @@ export async function campaignRoutes(app: FastifyInstance) {
       if (q.status) add(`${STATUS_SQL} = ?`, q.status);
       if (q.creator) add('c.creator = ?', q.creator);
       if (q.verifier) add('c.verifier = ?', q.verifier);
+      if (q.matching !== undefined)
+        where.push(q.matching ? ACTIVE_POOL_SQL : `NOT ${ACTIVE_POOL_SQL}`);
 
       // #2: full-text search across title, summary, location and organizer via the
       // stored tsvector column. When q.q is blank we skip the clause entirely so
