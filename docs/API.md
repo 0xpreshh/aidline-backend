@@ -373,6 +373,22 @@ Verifiers that are active on chain, with their profile when one exists.
 
 Profile and on chain status for one address.
 
+When the API has a contract configured (`AIDLINE_CONTRACT_ID`), the response also has `contractStats`, read from the contract's `verifier_stats`:
+
+```json
+{
+  "contractStats": {
+    "campaignsAssigned": 3,
+    "milestonesApproved": 7,
+    "campaignsCompleted": 1,
+    "campaignsCancelled": 1,
+    "totalSlashed": "0"
+  }
+}
+```
+
+These are the chain's own counts, so they stay right when the indexed history has had to recover from a gap. `totalSlashed` is an amount in stroops, as a string. Each address's statistics are cached for 30 seconds. If the contract read fails or takes longer than 3 seconds, `contractStats` is left out and the rest of the profile is returned as usual. An address with no history on chain has all zeros.
+
 ### `GET /verifiers/:address/campaigns`
 
 Campaigns where this address is the verifier, newest first. Each item has `id`, `kind`, `status`, `creator`, `goal`, `raised`, `released`, `deadline`, `createdAt`, `milestoneCount`, `milestonesReleased`, `title`, `location` and `organizer`. `milestoneCount` is the total number of milestones and `milestonesReleased` is how many have been paid out, so a verifier's track record is visible without fetching each campaign detail. Amounts are strings. An unknown address returns an empty `items` array.

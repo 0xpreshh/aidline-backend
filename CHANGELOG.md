@@ -32,6 +32,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - A test fails when a route is added to or removed from the API without a matching entry in `docs/API.md` (#132)
 - Proof files report their `size` in bytes, so clients can show it before download (#135)
 - Text responses (JSON, CSV) are gzip compressed when the client sends `Accept-Encoding: gzip` (#136)
+- `GET /verifiers/:address` includes `contractStats`, the verifier's track record from the contract's `verifier_stats`, cached for 30 seconds and left out when the read fails (#289)
 
 ### Fixed
 

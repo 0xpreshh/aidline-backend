@@ -28,6 +28,7 @@ import { proofRoutes } from './routes/proofs.js';
 import { releaseRoutes } from './routes/releases.js';
 import { verifierRoutes } from './routes/verifiers.js';
 import { webhookRoutes } from './routes/webhooks.js';
+import type { VerifierStatsReader } from './stellar/contract.js';
 import { createStorage, type StorageDriver } from './storage/index.js';
 
 const gzipAsync = promisify(gzip);
@@ -42,7 +43,14 @@ declare module 'fastify' {
     cache: ResponseCache;
     streams: EventStreamHub;
     storage: StorageDriver;
+    /** Read side of the contract for `verifier_stats`. Null when no contract is configured. */
+    verifierStats: VerifierStatsReader | null;
   }
+}
+
+/** Contract access the routes need. `server.ts` passes the real contract; tests pass fakes. */
+export interface AppServices {
+  verifierStats?: VerifierStatsReader;
 }
 
 /** Same file for `src/app.ts` and `dist/app.js`, so one level up is the package root. */
@@ -54,6 +62,7 @@ export async function buildApp(
   config: Config,
   db: Db,
   opts: FastifyServerOptions = { logger: true },
+  services: AppServices = {},
 ) {
   const redactHeaders = [
     'authorization',
@@ -110,6 +119,7 @@ export async function buildApp(
   app.decorate('config', config);
   app.decorate('cache', new ResponseCache());
   app.decorate('storage', createStorage(config));
+  app.decorate('verifierStats', services.verifierStats ?? null);
   app.decorate('streams', new EventStreamHub(config.STREAM_MAX_CLIENTS));
   // Routes validate input with zod. The JSON schemas on routes exist for the OpenAPI document
   // and response serialization, so Fastify must not validate with them as well.

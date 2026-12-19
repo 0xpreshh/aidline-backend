@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { Address, Keypair, nativeToScVal, rpc, xdr } from '@stellar/stellar-sdk';
 
-import { buildApp } from '../src/app.js';
+import { buildApp, type AppServices } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { migrate } from '../src/db/migrate.js';
 import { createPool, type Db } from '../src/db/pool.js';
@@ -20,7 +20,7 @@ export const uploaderKeypair = Keypair.random();
 
 export { signRequest };
 
-export async function setupApp(env: Record<string, string> = {}) {
+export async function setupApp(env: Record<string, string> = {}, services: AppServices = {}) {
   const config = loadConfig({
     ...env,
     DATABASE_URL: `postgres://aidline:aidline@localhost:${TEST_DB_PORT}/aidline_test`,
@@ -32,7 +32,7 @@ export async function setupApp(env: Record<string, string> = {}) {
   const db = createPool(config.DATABASE_URL, { max: config.DATABASE_POOL_MAX });
   await migrate(db, () => {});
   await resetDb(db);
-  const app = await buildApp(config, db, { logger: false });
+  const app = await buildApp(config, db, { logger: false }, services);
   return { app, db, config };
 }
 
