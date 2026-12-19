@@ -426,7 +426,7 @@ A CSV file of one donor's donations and refunds, oldest first. It uses the same 
 
 ### `GET /events`
 
-A [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) stream of donations, milestone releases, refunds and campaign creations, sent as the indexer commits them.
+A [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) stream of donations, milestone releases, refunds and campaign creations, sent as the indexer commits them. See [EVENTS_STREAM.md](EVENTS_STREAM.md) for browser and Node.js examples, resume behaviour and event shapes.
 
 Query: `campaignId` (optional) limits the stream to one campaign.
 
@@ -459,7 +459,7 @@ Recent GDACS disaster alerts, newest first. Query: `severity` (`orange` | `red`)
 
 ## Webhooks
 
-Campaign organisers can subscribe a URL to milestone release notifications. Delivery is enqueued in the indexer's transaction, so one on-chain release produces one delivery per subscriber, even if the event is replayed. A separate worker sends JSON POSTs and retries failures with capped exponential backoff; failures are logged and the last error is kept on the delivery record.
+Campaign organisers can subscribe a URL to milestone release notifications. Delivery is enqueued in the indexer's transaction, so one on-chain release produces one delivery per subscriber, even if the event is replayed. A separate worker sends JSON POSTs and retries failures with capped exponential backoff; failures are logged and the last error is kept on the delivery record. See [WEBHOOKS.md](WEBHOOKS.md) for the full payload format, retry schedule, timeout behaviour and receiver examples.
 
 ### `POST /campaigns/:id/webhooks`
 
