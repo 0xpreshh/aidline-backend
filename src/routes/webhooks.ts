@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
+import { verifySignedRequest } from '../lib/auth.js';
 import { notFound } from '../lib/http.js';
 import { dateTime, errorResponse } from '../lib/openapi.js';
 
@@ -96,15 +97,77 @@ export async function webhookRoutes(app: FastifyInstance) {
     },
   );
 
-  app.get('/campaigns/:campaignId/webhooks', { schema: { tags: ['webhooks'] } }, async (req) => {
-    const { campaignId } = campaignParam.parse(req.params);
-    const { rows } = await app.db.query(
-      `SELECT id, campaign_id AS "campaignId", url, created_at AS "createdAt"
-         FROM webhook_subscriptions WHERE campaign_id = $1 ORDER BY created_at, id`,
-      [campaignId.toString()],
-    );
-    return { items: rows };
-  });
+  app.get(
+    '/campaigns/:campaignId/webhooks',
+    {
+      schema: {
+        tags: ['webhooks'],
+        summary: "List a campaign's webhook subscriptions (creator only)",
+        description:
+          'Returns subscriptions without their URLs. Requires a wallet signature from the campaign creator bound to this campaign id.',
+        response: {
+          200: {
+            type: 'object',
+            properties: {
+              items: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string', format: 'uuid' },
+                    campaignId: { type: 'string' },
+                    createdAt: dateTime,
+                  },
+                },
+              },
+            },
+          },
+          401: errorResponse('A valid wallet signature bound to this campaign is required'),
+          403: errorResponse('Only the campaign creator may list its webhook subscriptions'),
+          404: errorResponse('The campaign does not exist'),
+        },
+      },
+    },
+    async (req, reply) => {
+      const { campaignId } = campaignParam.parse(req.params);
+      const id = campaignId.toString();
+
+      // Verify the signature before hitting the DB for the creator address, so an
+      // unsigned request is rejected cheaply before any query runs.
+      const identity = verifySignedRequest(req, reply, 'webhooks:list', {
+        requireCampaign: true,
+      });
+      if (!identity) return reply;
+
+      // The campaign id in the signed message must match the URL parameter.
+      if (identity.campaignId !== id) {
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'The signature campaign id does not match the requested campaign',
+        });
+      }
+
+      const campaign = await app.db.query<{ creator: string }>(
+        'SELECT creator FROM campaigns WHERE id = $1',
+        [id],
+      );
+      if (!campaign.rowCount) return notFound(reply, 'campaign');
+
+      if (campaign.rows[0]!.creator !== identity.address) {
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'Only the campaign creator may list its webhook subscriptions',
+        });
+      }
+
+      const { rows } = await app.db.query(
+        `SELECT id, campaign_id AS "campaignId", created_at AS "createdAt"
+           FROM webhook_subscriptions WHERE campaign_id = $1 ORDER BY created_at, id`,
+        [id],
+      );
+      return { items: rows };
+    },
+  );
 
   app.delete(
     '/webhooks/:id',
@@ -129,16 +192,66 @@ export async function webhookRoutes(app: FastifyInstance) {
     },
   );
 
-  app.get('/webhooks/:id/deliveries', { schema: { tags: ['webhooks'] } }, async (req) => {
-    const { id } = z.object({ id: z.uuid() }).parse(req.params);
-    const { rows } = await app.db.query(
-      `SELECT id, status, attempts, payload, last_error AS "lastError",
-              next_attempt_at AS "nextAttemptAt", created_at AS "createdAt"
-       FROM webhook_deliveries
-       WHERE subscription_id = $1
-       ORDER BY created_at DESC`,
-      [id],
-    );
-    return { items: rows };
-  });
+  app.get(
+    '/webhooks/:id/deliveries',
+    {
+      schema: {
+        tags: ['webhooks'],
+        summary: 'List delivery attempts for a webhook subscription (creator only)',
+        description:
+          'Requires a wallet signature from the campaign creator. Use the campaign id of the subscription as x-stellar-campaign.',
+        response: {
+          401: errorResponse('A valid wallet signature bound to the campaign is required'),
+          403: errorResponse('Only the campaign creator may read delivery history'),
+          404: errorResponse('The subscription does not exist'),
+        },
+      },
+    },
+    async (req, reply) => {
+      const { id } = z.object({ id: z.uuid() }).parse(req.params);
+
+      // Verify the signature first so unsigned requests are rejected before any DB work.
+      const identity = verifySignedRequest(req, reply, 'webhooks:list', {
+        requireCampaign: true,
+      });
+      if (!identity) return reply;
+
+      // Look up the subscription and its campaign's creator in one query.
+      const sub = await app.db.query<{ campaignId: string; creator: string }>(
+        `SELECT s.campaign_id AS "campaignId", c.creator
+         FROM webhook_subscriptions s
+         JOIN campaigns c ON c.id = s.campaign_id
+         WHERE s.id = $1`,
+        [id],
+      );
+      if (!sub.rowCount) return notFound(reply, 'webhook subscription');
+
+      const { campaignId, creator } = sub.rows[0]!;
+
+      // The campaign id in the signed message must match the subscription's campaign.
+      if (identity.campaignId !== campaignId) {
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'The signature campaign id does not match the subscription campaign',
+        });
+      }
+
+      if (identity.address !== creator) {
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'Only the campaign creator may read delivery history',
+        });
+      }
+
+      const { rows } = await app.db.query(
+        `SELECT id, status, attempts, payload, last_error AS "lastError",
+                next_attempt_at AS "nextAttemptAt", created_at AS "createdAt"
+         FROM webhook_deliveries
+         WHERE subscription_id = $1
+         ORDER BY created_at DESC`,
+        [id],
+      );
+      return { items: rows };
+    },
+  );
 }

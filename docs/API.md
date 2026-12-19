@@ -317,7 +317,7 @@ timestamp: <timestamp>
 nonce: <nonce>
 ```
 
-For proofs use `purpose: proof:upload` and an extra final line `campaign: <campaignId>`. `signRequest` in `src/lib/auth.ts` shows the canonical construction; the same function is used in the tests. A captured signature cannot be replayed (nonce) or reused on another route (purpose) or campaign (bound id). The frontend must add message signing to both upload flows.
+For proofs use `purpose: proof:upload` and an extra final line `campaign: <campaignId>`. For webhook listing use `purpose: webhooks:list` and an extra final line `campaign: <campaignId>`. `signRequest` in `src/lib/auth.ts` shows the canonical construction; the same function is used in the tests. A captured signature cannot be replayed (nonce) or reused on another route (purpose) or campaign (bound id). The frontend must add message signing to both upload flows.
 
 ### `GET /metadata/:id`
 
@@ -467,7 +467,13 @@ Body `{ "url": "https://example.org/hook" }`. Returns `201 { id, campaignId, url
 
 ### `GET /campaigns/:id/webhooks`
 
-Returns `{ items: [{ id, campaignId, url, createdAt }] }`.
+Returns `{ items: [{ id, campaignId, createdAt }] }`. URLs are never included in the response. Requires the wallet signature headers with `purpose: webhooks:list` and `x-stellar-campaign` matching the campaign id; the signer must be the campaign creator.
+
+| Status | body `error`   | Condition                                               |
+| ------ | -------------- | ------------------------------------------------------- |
+| 401    | `unauthorized` | Missing, expired, invalid or replayed signature         |
+| 403    | `forbidden`    | Signer is not the campaign creator, or campaign id mismatch |
+| 404    | `not_found`    | Campaign does not exist                                 |
 
 ### `DELETE /webhooks/:id`
 
@@ -475,7 +481,13 @@ Unsubscribes and removes pending deliveries. Returns `204`.
 
 ### `GET /webhooks/:id/deliveries`
 
-Returns `{ items: [...] }` with `status`, `attempts`, `nextAttemptAt`, `lastError`, `payload` and `createdAt`, for debugging a receiver.
+Returns `{ items: [...] }` with `status`, `attempts`, `nextAttemptAt`, `lastError`, `payload` and `createdAt`, for debugging a receiver. Requires the wallet signature headers with `purpose: webhooks:list` and `x-stellar-campaign` set to the subscription's campaign id; the signer must be the campaign creator.
+
+| Status | body `error`   | Condition                                                        |
+| ------ | -------------- | ---------------------------------------------------------------- |
+| 401    | `unauthorized` | Missing, expired, invalid or replayed signature                  |
+| 403    | `forbidden`    | Signer is not the campaign creator, or campaign id mismatch      |
+| 404    | `not_found`    | Subscription does not exist                                      |
 
 The POST body for a delivery:
 
