@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
+
 import { Networks } from '@stellar/stellar-sdk';
 import { describe, expect, it } from 'vitest';
 
-import { loadConfig } from '../src/config.js';
+import { configSchema, loadConfig } from '../src/config.js';
 
 describe('loadConfig', () => {
   it('uses development defaults when nothing is set', () => {
@@ -122,5 +124,22 @@ describe('loadConfig', () => {
         AIDLINE_TOKEN_ID: 'C...',
       }).AIDLINE_CONTRACT_ID,
     ).toBe('C...');
+  });
+});
+
+describe('docs/ENVIRONMENT.md', () => {
+  const doc = readFileSync(new URL('../docs/ENVIRONMENT.md', import.meta.url), 'utf8');
+  // Variables are the first cell of a table row, for example "| `PORT` | ...".
+  const documented = new Set(
+    [...doc.matchAll(/^\| `([A-Z][A-Z0-9_]*)`\s*\|/gm)].map((m) => m[1]!),
+  );
+  const configured = new Set(Object.keys(configSchema.shape));
+
+  it('lists every setting in src/config.ts', () => {
+    expect([...configured].filter((key) => !documented.has(key))).toEqual([]);
+  });
+
+  it('documents no setting that src/config.ts does not define', () => {
+    expect([...documented].filter((key) => !configured.has(key))).toEqual([]);
   });
 });
