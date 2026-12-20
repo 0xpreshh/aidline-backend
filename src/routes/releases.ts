@@ -126,7 +126,7 @@ async function loadReleases(
    LEFT JOIN campaign_metadata m ON m.id = c.metadata_id
    LEFT JOIN verifiers v ON v.address = c.verifier
    LEFT JOIN proofs p ON p.id = r.proof_id
-   ORDER BY r.created_at DESC
+   ORDER BY r.created_at DESC, r.event_id DESC
    LIMIT $1 OFFSET $2`,
     [q.limit, q.offset],
   );

@@ -45,7 +45,7 @@ export async function webhookRoutes(app: FastifyInstance) {
         tags: ['webhooks'],
         summary: "Subscribe a URL to a campaign's milestone releases",
         description:
-          'The URL receives a POST for each milestone released on this campaign. Each address may subscribe once per campaign.',
+          'The URL receives a POST for each milestone released on this campaign. Each address may subscribe once per campaign. Requires a wallet signature from the campaign creator (purpose webhooks:subscribe, bound to the campaign id).',
         body: {
           type: 'object',
           required: ['url'],
@@ -69,6 +69,8 @@ export async function webhookRoutes(app: FastifyInstance) {
             },
           },
           400: errorResponse('The URL is missing, malformed or not allowed'),
+          401: errorResponse('A valid wallet signature bound to this campaign is required'),
+          403: errorResponse('Only the campaign creator may subscribe a URL to this campaign'),
           404: errorResponse('The campaign does not exist'),
           409: errorResponse('This campaign already has a subscription for that URL'),
           422: errorResponse('The campaign already has the maximum number of subscriptions'),
@@ -77,10 +79,33 @@ export async function webhookRoutes(app: FastifyInstance) {
     },
     async (req, reply) => {
       const { campaignId } = campaignParam.parse(req.params);
-      const { url } = z.object({ url: webhookUrl }).parse(req.body);
       const id = campaignId.toString();
-      const exists = await app.db.query('SELECT 1 FROM campaigns WHERE id = $1', [id]);
-      if (!exists.rowCount) return notFound(reply, 'campaign');
+
+      // #251: a subscription makes the platform POST to a third-party URL, so only
+      // the campaign creator may add one. Verify the signature before any DB work.
+      const identity = verifySignedRequest(req, reply, 'webhooks:subscribe', {
+        requireCampaign: true,
+      });
+      if (!identity) return reply;
+      if (identity.campaignId !== id) {
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'The signature campaign id does not match the requested campaign',
+        });
+      }
+
+      const { url } = z.object({ url: webhookUrl }).parse(req.body);
+      const campaign = await app.db.query<{ creator: string }>(
+        'SELECT creator FROM campaigns WHERE id = $1',
+        [id],
+      );
+      if (!campaign.rowCount) return notFound(reply, 'campaign');
+      if (campaign.rows[0]!.creator !== identity.address) {
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'Only the campaign creator may subscribe a URL to this campaign',
+        });
+      }
 
       const count = await app.db.query<{ n: number }>(
         'SELECT count(*)::int AS n FROM webhook_subscriptions WHERE campaign_id = $1',
