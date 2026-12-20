@@ -184,6 +184,10 @@ Paginated `{ items: [{ donor, amount, txHash, createdAt }] }`, newest first.
 
 Paginated `{ items: [{ pledgeId, donor, pledgedAmount, pulledAmount, status, skippedReason, updatedAt }] }`, most recently updated first. Query: `limit` (max 100, default 20), `offset`.
 
+### `GET /campaigns/:id/proofs`
+
+Proofs uploaded for the campaign's milestones, newest first within each milestone. Paginated with `limit` and `offset` like the other lists. Each item has `id`, `milestoneIndex`, `note`, `files` (same shape as `GET /proofs/:id`), `createdAt` and `usedByRelease`, which is `true` when a release has used the proof. Returns `{ "items": [...] }`, or `404 not_found` for an unknown campaign.
+
 ### `GET /campaigns/:id/refunds`
 
 Returns paginated refunds for a campaign, newest first.
@@ -357,11 +361,13 @@ The bytes of each file are checked against its declared type: a file whose conte
 
 Returns `201 { "id", "uri", "files" }`. Each file has `name`, `type`, `size` (bytes, so a client can show the size before download) and `url`. Pass `uri` as `proof_uri` to `approve_milestone`.
 
-| Status | body `error`   | Condition                                           |
-| ------ | -------------- | --------------------------------------------------- |
-| 401    | `unauthorized` | Missing, expired, invalid or replayed signature     |
-| 403    | `forbidden`    | Signer is not the verifier, or campaign id mismatch |
-| 404    | `not_found`    | Campaign does not exist                             |
+| Status | body `error`          | Condition                                                   |
+| ------ | --------------------- | ----------------------------------------------------------- |
+| 401    | `unauthorized`        | Missing, expired, invalid or replayed signature             |
+| 403    | `forbidden`           | Signer is not the verifier, or campaign id mismatch         |
+| 400    | `invalid_target`      | Campaign does not exist or has no such milestone            |
+| 404    | `not_found`           | Campaign does not exist                                     |
+| 409    | `proof_limit_reached` | The milestone already has `PROOFS_MAX_PER_MILESTONE` proofs |
 
 ### `GET /proofs/:id`
 
