@@ -21,21 +21,30 @@ Each `CORS_ORIGINS` entry must be a full origin such as `https://app.example.org
 
 ## Database
 
-| Variable            | Default                                             | Notes                                                                                |
-| ------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `DATABASE_URL`      | `postgres://aidline:aidline@localhost:5433/aidline` | Postgres connection string                                                           |
-| `DATABASE_POOL_MAX` | `10`                                                | Maximum connections in the Postgres pool. Minimum `1`. Use lower on Neon/free plans. |
+| Variable                        | Default                                             | Notes                                                                                |
+| ------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `DATABASE_URL`                  | `postgres://aidline:aidline@localhost:5433/aidline` | Postgres connection string                                                           |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | `5000`                                              | Milliseconds before a Postgres statement is cancelled. Minimum `0`                   |
+| `DATABASE_POOL_MAX`             | `10`                                                | Maximum connections in the Postgres pool. Minimum `1`. Use lower on Neon/free plans. |
 
 For a hosted provider such as Neon, append `?sslmode=require` to the connection string so `pg` uses TLS, and point it at a development-only database. Never point development or tests at the production database. `npm test` uses its own temporary Postgres and ignores this variable.
 
 ## Stellar and the contract
 
-| Variable              | Default                               | Notes                                                                    |
-| --------------------- | ------------------------------------- | ------------------------------------------------------------------------ |
-| `AIDLINE_NETWORK`     | `testnet`                             | `testnet`, `mainnet` or `futurenet`. Selects the network passphrase      |
-| `AIDLINE_RPC_URL`     | `https://soroban-testnet.stellar.org` | Soroban RPC endpoint                                                     |
-| `AIDLINE_CONTRACT_ID` | empty                                 | Contract to index. The indexer is off when empty; required in production |
-| `AIDLINE_TOKEN_ID`    | empty                                 | Token the contract raises in. Required in production                     |
+| Variable               | Default                               | Notes                                                                       |
+| ---------------------- | ------------------------------------- | --------------------------------------------------------------------------- |
+| `AIDLINE_NETWORK`      | `testnet`                             | `testnet`, `mainnet` or `futurenet`. Selects the network passphrase         |
+| `AIDLINE_RPC_URL`      | `https://soroban-testnet.stellar.org` | Soroban RPC endpoint                                                        |
+| `AIDLINE_CONTRACT_ID`  | empty                                 | Contract to index. The indexer is off when empty; required in production    |
+| `AIDLINE_TOKEN_ID`     | empty                                 | Token the contract raises in. Required in production                        |
+| `AIDLINE_CONTRACT_IDS` | empty                                 | Comma separated contract ids to index, in addition to `AIDLINE_CONTRACT_ID` |
+
+## Admin and signed writes
+
+| Variable                | Default | Notes                                                                                                 |
+| ----------------------- | ------- | ----------------------------------------------------------------------------------------------------- |
+| `ADMIN_WALLET_ADDRESS`  | empty   | Stellar `G...` address whose wallet must sign each admin request. Empty disables the admin endpoint   |
+| `REQUIRE_SIGNED_WRITES` | `false` | Require a wallet signature on metadata and proof uploads. Leave off until the frontend signs requests |
 
 ## Indexer
 
