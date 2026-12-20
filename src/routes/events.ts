@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { formatSse, type StreamEvent, type Subscriber } from '../lib/stream.js';
+import { streamRefused } from '../metrics.js';
 
 /** Rows fetched per replay query. Replay pages through the backlog, so there is no gap. */
 const REPLAY_BATCH = 500;
@@ -46,6 +47,7 @@ export async function eventRoutes(app: FastifyInstance) {
     const hub = app.streams;
 
     if (hub.isFull()) {
+      streamRefused.inc();
       return reply
         .code(503)
         .header('retry-after', '5')
