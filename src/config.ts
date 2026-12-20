@@ -50,6 +50,7 @@ const schema = z.object({
   // Live event stream (GET /events). Heartbeats keep idle connections open through proxies.
   STREAM_MAX_CLIENTS: z.coerce.number().int().min(1).default(100),
   STREAM_HEARTBEAT_MS: z.coerce.number().int().min(1000).default(15_000),
+  PROOFS_MAX_PER_MILESTONE: z.coerce.number().int().min(1).default(10),
 
   // Webhook delivery worker.
   WEBHOOK_POLL_MS: z.coerce.number().int().min(1000).default(5000),
