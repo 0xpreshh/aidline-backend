@@ -12,6 +12,21 @@ export const rpcCallDuration = new Histogram({
   registers: [],
 });
 
+/** Open `GET /events` requests refused with 503 because the stream limit was reached. */
+export const streamRefused = new Counter({
+  name: 'aidline_stream_refused_total',
+  help: 'GET /events requests refused because the stream limit was reached',
+  registers: [],
+});
+
+/** Response cache lookups by key prefix (for example `stats`, `releases`) and result. */
+export const cacheRequests = new Counter({
+  name: 'aidline_cache_requests_total',
+  help: 'Response cache lookups by key prefix and result',
+  labelNames: ['prefix', 'result'],
+  registers: [],
+});
+
 export type RpcMethod = 'getEvents' | 'simulateTransaction' | 'sendTransaction';
 
 /** Times one RPC call and records it as `success` or `error`; errors are re-thrown unchanged. */
@@ -56,6 +71,17 @@ export function registerMetrics(app: FastifyInstance) {
   });
 
   registry.registerMetric(rpcCallDuration);
+  registry.registerMetric(streamRefused);
+  registry.registerMetric(cacheRequests);
+
+  new Gauge({
+    name: 'aidline_stream_open_connections',
+    help: 'Open GET /events streams in this process',
+    registers: [registry],
+    collect() {
+      this.set(app.streams.size);
+    },
+  });
 
   // The indexer gauges read the same row as /health, at scrape time, so they are never stale.
   const ledgerGauge = (name: string, help: string, column: string) =>
