@@ -1,4 +1,6 @@
-import type { FastifyReply } from 'fastify';
+import { createHash } from 'node:crypto';
+
+import type { FastifyReply, FastifyRequest } from 'fastify';
 
 /**
  * A tiny in-memory cache for the read endpoints the frontend calls on every
@@ -43,4 +45,19 @@ export class ResponseCache {
 export function setCacheHeaders(reply: FastifyReply, hit: boolean): void {
   reply.header('cache-control', `public, max-age=${CACHE_MAX_AGE}`);
   reply.header('x-cache', hit ? 'HIT' : 'MISS');
+}
+
+/** Strong ETag for a response body, derived from its JSON so equal bodies always share one tag. */
+export function etagFor(body: unknown): string {
+  return `"${createHash('sha256').update(JSON.stringify(body)).digest('base64url')}"`;
+}
+
+/** True when If-None-Match names this ETag (or `*`), so the server may answer 304. */
+export function matchesEtag(req: FastifyRequest, etag: string): boolean {
+  const header = req.headers['if-none-match'];
+  if (!header) return false;
+  return header
+    .split(',')
+    .map((tag) => tag.trim().replace(/^W\//, ''))
+    .some((tag) => tag === '*' || tag === etag);
 }

@@ -284,6 +284,8 @@ Recent milestone payouts across all campaigns, newest first. Each item has `camp
 
 Cached in memory for 10 seconds per `limit`/`offset` pair, with the same `Cache-Control` and `X-Cache` headers as `/stats`. Indexer writes invalidate the cache immediately.
 
+Every response carries a strong `ETag` derived from the body. Send it back in `If-None-Match` and the API answers `304 Not Modified` with no body while the page is unchanged. A changed page gets a new tag and a full `200`.
+
 ## Metadata
 
 ### `POST /metadata`

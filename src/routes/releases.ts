@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
-import { setCacheHeaders } from '../lib/cache.js';
+import { etagFor, matchesEtag, setCacheHeaders } from '../lib/cache.js';
 import { pagination } from '../lib/http.js';
 import { amount, nullableString, paginationQuery } from '../lib/openapi.js';
 
@@ -93,35 +93,47 @@ export async function releaseRoutes(app: FastifyInstance) {
       const q = pagination.parse(req.query);
       // Different pages must never share a cached response.
       const key = `releases:${q.limit}:${q.offset}`;
-      const cached = app.cache.get<unknown>(key);
-      setCacheHeaders(reply, cached !== undefined);
-      if (cached !== undefined) return cached;
+      let result = app.cache.get<{ items: unknown[] }>(key);
+      setCacheHeaders(reply, result !== undefined);
+      if (result === undefined) {
+        result = await loadReleases(app, q);
+        app.cache.set(key, result);
+      }
 
-      const { rows } = await app.db.query(
-        `SELECT r.campaign_id AS "campaignId", r.index, r.amount, r.tx_hash AS "txHash",
-              r.created_at AS "releasedAt", r.proof_uri AS "proofUri",
-              c.kind, c.verifier, v.org_name AS "verifierName",
-              m.title AS "campaignTitle", m.location, m.organizer,
-              CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object(
-                'id', p.id, 'note', p.note, 'files', p.files) END AS proof
-       FROM milestone_releases r
-       JOIN campaigns c ON c.id = r.campaign_id
-       LEFT JOIN campaign_metadata m ON m.id = c.metadata_id
-       LEFT JOIN verifiers v ON v.address = c.verifier
-       LEFT JOIN proofs p ON p.id = r.proof_id
-       ORDER BY r.created_at DESC
-       LIMIT $1 OFFSET $2`,
-        [q.limit, q.offset],
-      );
-      const base = app.config.PUBLIC_BASE_URL;
-      const result = {
-        items: rows.map((r) => ({
-          ...r,
-          proof: r.proof ? normalizeProofFiles(r.proof, base) : null,
-        })),
-      };
-      app.cache.set(key, result);
+      // The tag is derived from the body, so a client that already holds it gets a 304 with no body.
+      const etag = etagFor(result);
+      reply.header('etag', etag);
+      if (matchesEtag(req, etag)) return reply.code(304).send();
       return result;
     },
   );
+}
+
+async function loadReleases(
+  app: FastifyInstance,
+  q: { limit: number; offset: number },
+): Promise<{ items: unknown[] }> {
+  const { rows } = await app.db.query(
+    `SELECT r.campaign_id AS "campaignId", r.index, r.amount, r.tx_hash AS "txHash",
+          r.created_at AS "releasedAt", r.proof_uri AS "proofUri",
+          c.kind, c.verifier, v.org_name AS "verifierName",
+          m.title AS "campaignTitle", m.location, m.organizer,
+          CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object(
+            'id', p.id, 'note', p.note, 'files', p.files) END AS proof
+   FROM milestone_releases r
+   JOIN campaigns c ON c.id = r.campaign_id
+   LEFT JOIN campaign_metadata m ON m.id = c.metadata_id
+   LEFT JOIN verifiers v ON v.address = c.verifier
+   LEFT JOIN proofs p ON p.id = r.proof_id
+   ORDER BY r.created_at DESC
+   LIMIT $1 OFFSET $2`,
+    [q.limit, q.offset],
+  );
+  const base = app.config.PUBLIC_BASE_URL;
+  return {
+    items: rows.map((r) => ({
+      ...r,
+      proof: r.proof ? normalizeProofFiles(r.proof, base) : null,
+    })),
+  };
 }

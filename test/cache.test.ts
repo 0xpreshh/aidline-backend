@@ -3,8 +3,16 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../src/db/pool.js';
 import { Indexer } from '../src/indexer/indexer.js';
-import { CACHE_MAX_AGE, ResponseCache } from '../src/lib/cache.js';
-import { account, chainCampaign, CONTRACT_ID, events, resetDb, setupApp } from './helpers.js';
+import { CACHE_MAX_AGE, etagFor, ResponseCache } from '../src/lib/cache.js';
+import {
+  account,
+  chainCampaign,
+  CONTRACT_ID,
+  events,
+  resetDb,
+  seedCampaign,
+  setupApp,
+} from './helpers.js';
 
 const { app, db } = (await setupApp()) as { app: FastifyInstance; db: Db };
 
@@ -112,5 +120,44 @@ describe('cached read endpoints', () => {
     const releasesAfter = await app.inject({ url: '/releases' });
     expect(releasesAfter.headers['x-cache']).toBe('MISS');
     expect(releasesAfter.json().items).toHaveLength(1);
+  });
+});
+
+describe('ETags on /releases', () => {
+  async function seedRelease(index: number, proofUri: string) {
+    await seedCampaign(db);
+    await db.query(
+      `INSERT INTO milestone_releases
+         (event_id, campaign_id, index, amount, proof_uri, ledger, tx_hash, created_at)
+       VALUES ($1, 0, $2, 300, $3, 1, 'tx', now())`,
+      [`release-${index}`, index, proofUri],
+    );
+  }
+
+  it('derives the same tag for an equal body and a new tag for a changed body', () => {
+    expect(etagFor({ items: [1] })).toBe(etagFor({ items: [1] }));
+    expect(etagFor({ items: [1] })).not.toBe(etagFor({ items: [2] }));
+  });
+
+  it('answers 304 when If-None-Match matches and 200 with the new tag after a change', async () => {
+    await seedRelease(0, 'ipfs://one');
+
+    const first = await app.inject({ url: '/releases' });
+    expect(first.statusCode).toBe(200);
+    const tag = first.headers.etag as string;
+    expect(tag).toMatch(/^"/);
+
+    const matched = await app.inject({ url: '/releases', headers: { 'if-none-match': tag } });
+    expect(matched.statusCode).toBe(304);
+    expect(matched.body).toBe('');
+    expect(matched.headers.etag).toBe(tag);
+
+    // The indexer clears the cache on every write, so the next read sees the change.
+    await seedRelease(1, 'ipfs://two');
+    app.cache.clear();
+    const changed = await app.inject({ url: '/releases', headers: { 'if-none-match': tag } });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.headers.etag).not.toBe(tag);
+    expect(changed.json().items).toHaveLength(2);
   });
 });
