@@ -133,3 +133,15 @@ Do not point this backend at mainnet until the contract has had an external audi
 | Proof links return 404 after redeploy      | Local disk was wiped. See "Proof file storage"                                                      |
 | Server exits at startup                    | An environment variable failed validation. The error names the variable                             |
 | Requests hang and logs show `DB not ready` | The database is unreachable, suspended or deleted. The server waits for it before listening         |
+
+## Turning on signed writes
+
+Signed writes protect metadata and proof uploads. Roll them out in this order:
+
+1. Deploy a frontend that signs the headers listed in [ENVIRONMENT.md](ENVIRONMENT.md#signed-writes).
+2. Confirm that signed requests succeed on a staging deployment with `REQUIRE_SIGNED_WRITES=false`.
+3. Set `REQUIRE_SIGNED_WRITES=true` on the API, then restart it.
+4. Watch for 401 responses on metadata and proof writes. Roll back by setting the flag to `false` and restarting.
+
+Campaign-scoped actions such as listing a campaign's webhook subscriptions, and deleting one, always require a signature. They don't depend on this flag.
+

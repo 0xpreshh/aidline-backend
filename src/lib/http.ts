@@ -19,6 +19,7 @@ export const writeRateLimits = {
   metadata: { max: 50, timeWindow: '1 minute' },
   proofs: { max: 10, timeWindow: '1 minute' },
   verifierApplications: { max: 10, timeWindow: '1 minute' },
+  webhooks: { max: 10, timeWindow: '1 minute' },
 };
 
 /**
