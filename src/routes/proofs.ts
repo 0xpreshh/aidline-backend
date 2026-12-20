@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 
 import type { FastifyInstance } from 'fastify';
@@ -63,6 +63,8 @@ interface StoredFile {
   size: number;
   url: string;
   thumbnailUrl: string;
+  /** SHA-256 of the original bytes, hex. Missing on rows written before hashes were recorded. */
+  sha256?: string;
 }
 
 /** Turns a stored key, or a full URL from an older row, into a URL on the current base. */
@@ -85,6 +87,7 @@ function toPublicFile(file: Partial<StoredFile>, base: string) {
     size: Number(file.size ?? 0),
     url,
     thumbnailUrl: file.thumbnailUrl ? publicUrl(base, file.thumbnailUrl) : url,
+    sha256: typeof file.sha256 === 'string' ? file.sha256 : null,
   };
 }
 
@@ -161,6 +164,8 @@ export async function proofRoutes(app: FastifyInstance) {
           size: body.length,
           url: key,
           thumbnailUrl: thumbnailKey,
+          // Recorded at upload so anyone can later check the stored bytes against it.
+          sha256: createHash('sha256').update(body).digest('hex'),
         });
       }
 

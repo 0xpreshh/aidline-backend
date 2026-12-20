@@ -87,11 +87,13 @@ Network details the frontend needs: `network`, `networkPassphrase`, `rpcUrl`, `c
   "totalRefunded": "0",
   "donors": 11,
   "verifiers": 2,
-  "milestonesVerified": 5
+  "milestonesVerified": 5,
+  "totalPledged": "90000000000",
+  "totalMatched": "4000000000"
 }
 ```
 
-Money held in escrow is `totalDonated - totalReleased - totalRefunded`.
+`totalPledged` is the sum of all pledge amounts indexed from the contract. `totalMatched` is the sum of sponsor pool matches. Money held in escrow is `totalDonated - totalReleased - totalRefunded`.
 
 Responses are cached in memory for 10 seconds and carry `Cache-Control: public, max-age=10`. The `X-Cache` header is `MISS` on a fresh response and `HIT` when served from the cache. Indexer writes invalidate the cache immediately.
 
@@ -111,13 +113,15 @@ Returns a time series of daily platform statistics snapshots for charting.
       "totalRefunded": "0",
       "donors": 11,
       "verifiers": 2,
-      "milestonesVerified": 5
+      "milestonesVerified": 5,
+      "totalPledged": "90000000000",
+      "totalMatched": "4000000000"
     }
   ]
 }
 ```
 
-Snapshots are taken once per UTC day. `snapshotDate` is the UTC date of the snapshot (YYYY-MM-DD). Results are ordered chronologically, oldest first. Metrics have the exact same definitions as the `/stats` endpoint.
+Snapshots are taken once per UTC day. `snapshotDate` is the UTC date of the snapshot (YYYY-MM-DD). Results are ordered chronologically, oldest first. Metrics have the exact same definitions as the `/stats` endpoint. Snapshots taken before `totalPledged` and `totalMatched` were added report `"0"` for both.
 
 ## Campaigns
 
@@ -280,6 +284,8 @@ Recent milestone payouts across all campaigns, newest first. Each item has `camp
 
 Cached in memory for 10 seconds per `limit`/`offset` pair, with the same `Cache-Control` and `X-Cache` headers as `/stats`. Indexer writes invalidate the cache immediately.
 
+Every response carries a strong `ETag` derived from the body. Send it back in `If-None-Match` and the API answers `304 Not Modified` with no body while the page is unchanged. A changed page gets a new tag and a full `200`.
+
 ## Metadata
 
 ### `POST /metadata`
@@ -355,7 +361,7 @@ Metadata stored before the list existed may hold other free text. `GET /metadata
 
 The bytes of each file are checked against its declared type: a file whose contents are not a real JPEG, PNG, WebP or PDF is rejected with `400 { "error": "invalid_file" }`. The stored extension always comes from the detected type, never the uploaded filename.
 
-Returns `201 { "id", "uri", "files" }`. Each file has `name`, `type`, `size` (bytes, so a client can show the size before download) and `url`. Pass `uri` as `proof_uri` to `approve_milestone`.
+Returns `201 { "id", "uri", "files" }`. Each file has `name`, `type`, `size` (bytes, so a client can show the size before download), `url` and `sha256` (the lowercase hex SHA-256 of the original bytes). Pass `uri` as `proof_uri` to `approve_milestone`.
 
 | Status | body `error`   | Condition                                           |
 | ------ | -------------- | --------------------------------------------------- |
@@ -364,6 +370,21 @@ Returns `201 { "id", "uri", "files" }`. Each file has `name`, `type`, `size` (by
 | 404    | `not_found`    | Campaign does not exist                             |
 
 ### `GET /proofs/:id`
+
+Returns the proof with its files. Each file carries `sha256`, the same value as on upload. Proofs uploaded before hashes were recorded have `sha256: null` until the one-off backfill has run (`npm run proofs:backfill-hashes`). Files that are no longer in storage stay `null`.
+
+The same `sha256` appears on each file in `GET /releases` and in the `proof` of a campaign's milestone releases.
+
+#### Checking a file against its hash
+
+Download the file from its `url` and hash the bytes. The digest must equal `sha256` from the proof:
+
+```sh
+curl -s "$URL" | sha256sum            # Linux
+curl -s "$URL" | shasum -a 256        # macOS
+```
+
+If the two values differ, the stored file is not the one the verifier uploaded.
 
 ## Verifiers
 
@@ -524,7 +545,7 @@ The POST body for a delivery:
 
 ## Files
 
-`GET /uploads/proofs/<proof id>/<file>` serves uploaded proof files.
+`GET /uploads/proofs/<proof id>/<file>` serves uploaded proof files. Compare a downloaded file with the `sha256` in its proof (see [Checking a file against its hash](#checking-a-file-against-its-hash)).
 
 ## Troubleshooting
 
