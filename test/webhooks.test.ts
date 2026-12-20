@@ -99,6 +99,7 @@ describe('webhook subscriptions', () => {
     const created = await app.inject({
       method: 'POST',
       url: '/campaigns/7/webhooks',
+      headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
     });
     expect(created.statusCode).toBe(201);
@@ -110,6 +111,7 @@ describe('webhook subscriptions', () => {
         await app.inject({
           method: 'POST',
           url: '/campaigns/7/webhooks',
+          headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
           payload: { url: 'https://example.org/hook' },
         })
       ).statusCode,
@@ -119,6 +121,7 @@ describe('webhook subscriptions', () => {
         await app.inject({
           method: 'POST',
           url: '/campaigns/7/webhooks',
+          headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
           payload: { url: 'http://127.0.0.1:8080/hook' },
         })
       ).statusCode,
@@ -128,6 +131,7 @@ describe('webhook subscriptions', () => {
         await app.inject({
           method: 'POST',
           url: '/campaigns/999/webhooks',
+          headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '999' }),
           payload: { url: 'https://example.org/hook' },
         })
       ).statusCode,
@@ -156,6 +160,40 @@ describe('webhook subscriptions', () => {
     expect(res.statusCode).toBe(401);
   });
 
+  it('rejects an unsigned request to subscribe a URL', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/campaigns/7/webhooks',
+      payload: { url: 'https://example.org/hook' },
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('rejects a stranger subscribing a URL to a campaign they do not own', async () => {
+    const stranger = Keypair.random();
+    const headers = signRequest(stranger, 'webhooks:subscribe', { campaignId: '7' });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/campaigns/7/webhooks',
+      headers,
+      payload: { url: 'https://example.org/hook' },
+    });
+    expect(res.statusCode).toBe(403);
+    const { rows } = await db.query('SELECT 1 FROM webhook_subscriptions');
+    expect(rows).toHaveLength(0);
+  });
+
+  it('rejects the creator subscribing with a signature for a different campaign', async () => {
+    const headers = signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '8' });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/campaigns/7/webhooks',
+      headers,
+      payload: { url: 'https://example.org/hook' },
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
   it('rejects a stranger listing webhook subscriptions', async () => {
     const stranger = Keypair.random();
     const headers = signRequest(stranger, 'webhooks:list', { campaignId: '7' });
@@ -174,6 +212,7 @@ describe('webhook subscriptions', () => {
     await app.inject({
       method: 'POST',
       url: '/campaigns/7/webhooks',
+      headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
     });
     const campaign = chainCampaign({ id: 7n });
@@ -203,6 +242,7 @@ describe('webhook subscriptions', () => {
     await app.inject({
       method: 'POST',
       url: '/campaigns/7/webhooks',
+      headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
     });
     await indexRelease(chainCampaign({ id: 7n }));
@@ -231,6 +271,7 @@ describe('webhook subscriptions', () => {
     await app.inject({
       method: 'POST',
       url: '/campaigns/7/webhooks',
+      headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
     });
     await indexRelease(chainCampaign({ id: 7n, creator: creatorKeypair.publicKey() }));
@@ -254,6 +295,7 @@ describe('webhook subscriptions', () => {
     const sub = await app.inject({
       method: 'POST',
       url: '/campaigns/7/webhooks',
+      headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
     });
     const { id } = sub.json() as { id: string };
@@ -265,6 +307,7 @@ describe('webhook subscriptions', () => {
     const sub = await app.inject({
       method: 'POST',
       url: '/campaigns/7/webhooks',
+      headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
     });
     const { id } = sub.json() as { id: string };
@@ -304,6 +347,7 @@ describe('webhook subscriptions', () => {
       const sub = await localApp.inject({
         method: 'POST',
         url: '/campaigns/7/webhooks',
+        headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
         payload: { url: `http://127.0.0.1:${port}/hook` },
       });
       expect(sub.statusCode).toBe(201);
@@ -327,6 +371,7 @@ describe('webhook subscriptions', () => {
     await app.inject({
       method: 'POST',
       url: '/campaigns/7/webhooks',
+      headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
     });
     await indexRelease(chainCampaign({ id: 7n }));
@@ -363,6 +408,7 @@ describe('webhook subscriptions', () => {
       await app.inject({
         method: 'POST',
         url: '/campaigns/7/webhooks',
+        headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
         payload: { url: 'https://example.org/one' },
       })
     ).json() as { id: string };
@@ -370,6 +416,7 @@ describe('webhook subscriptions', () => {
       await app.inject({
         method: 'POST',
         url: '/campaigns/7/webhooks',
+        headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
         payload: { url: 'https://example.org/two' },
       })
     ).json() as { id: string };
