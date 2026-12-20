@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
+import { cacheRequests } from '../metrics.js';
+
 /**
  * A tiny in-memory cache for the read endpoints the frontend calls on every
  * page load (`/stats` and `/releases`). The home page can be refreshed often,
@@ -22,12 +24,14 @@ export class ResponseCache {
   constructor(private readonly ttlMs: number = CACHE_TTL_MS) {}
 
   get<T>(key: string): T | undefined {
+    const prefix = key.split(':')[0] ?? key;
     const entry = this.entries.get(key);
-    if (!entry) return undefined;
-    if (Date.now() >= entry.expiresAt) {
+    if (!entry || Date.now() >= entry.expiresAt) {
       this.entries.delete(key);
+      cacheRequests.inc({ prefix, result: 'miss' });
       return undefined;
     }
+    cacheRequests.inc({ prefix, result: 'hit' });
     return entry.value as T;
   }
 
