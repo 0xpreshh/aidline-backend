@@ -16,6 +16,8 @@ const statsFields = {
   donors: count,
   verifiers: count,
   milestonesVerified: count,
+  totalPledged: amount,
+  totalMatched: amount,
 } as const;
 
 /** Consider the indexer stale if it has not written anything in this long. */

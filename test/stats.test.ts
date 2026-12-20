@@ -165,7 +165,36 @@ describe('Daily stats history', () => {
       donors: snapshot!.donors,
       verifiers: snapshot!.verifiers,
       milestonesVerified: snapshot!.milestonesVerified,
+      totalPledged: snapshot!.totalPledged,
+      totalMatched: snapshot!.totalMatched,
     }).toEqual(stats);
+  });
+
+  it('GET /stats reports pledged and matched totals from the indexed tables', async () => {
+    await seedCampaign(db);
+    await db.query(
+      `INSERT INTO pledges (pledge_id, campaign_id, donor, pledged_amount)
+       VALUES (1, 0, $1, 300), (2, 0, $1, 200)`,
+      [account()],
+    );
+    await db.query(
+      `INSERT INTO sponsor_pool_matches
+         (event_id, ledger, tx_hash, created_at, campaign_id, sponsor, donor, donation_amount, matched_amount)
+       VALUES ('m1', 1, 'tx', now(), 0, $1, $2, 100, 50)`,
+      [account(), account()],
+    );
+
+    app.cache.clear();
+    const stats = (await app.inject({ url: '/stats' })).json() as Record<string, string>;
+    expect(stats.totalPledged).toBe('500');
+    expect(stats.totalMatched).toBe('50');
+
+    await snapshotStats(db, '2026-10-17');
+    const snapshot = (await getStatsHistory(db)).find((row) =>
+      row.snapshotDate.startsWith('2026-10-17'),
+    );
+    expect(snapshot!.totalPledged).toBe('500');
+    expect(snapshot!.totalMatched).toBe('50');
   });
 });
 

@@ -60,6 +60,8 @@
     "donors": "integer",
     "verifiers": "integer",
     "milestones_verified": "integer",
+    "total_pledged": "numeric",
+    "total_matched": "numeric",
     "created_at": "timestamp with time zone"
   },
   "donations": {

@@ -87,11 +87,13 @@ Network details the frontend needs: `network`, `networkPassphrase`, `rpcUrl`, `c
   "totalRefunded": "0",
   "donors": 11,
   "verifiers": 2,
-  "milestonesVerified": 5
+  "milestonesVerified": 5,
+  "totalPledged": "90000000000",
+  "totalMatched": "4000000000"
 }
 ```
 
-Money held in escrow is `totalDonated - totalReleased - totalRefunded`.
+`totalPledged` is the sum of all pledge amounts indexed from the contract. `totalMatched` is the sum of sponsor pool matches. Money held in escrow is `totalDonated - totalReleased - totalRefunded`.
 
 Responses are cached in memory for 10 seconds and carry `Cache-Control: public, max-age=10`. The `X-Cache` header is `MISS` on a fresh response and `HIT` when served from the cache. Indexer writes invalidate the cache immediately.
 
@@ -111,13 +113,15 @@ Returns a time series of daily platform statistics snapshots for charting.
       "totalRefunded": "0",
       "donors": 11,
       "verifiers": 2,
-      "milestonesVerified": 5
+      "milestonesVerified": 5,
+      "totalPledged": "90000000000",
+      "totalMatched": "4000000000"
     }
   ]
 }
 ```
 
-Snapshots are taken once per UTC day. `snapshotDate` is the UTC date of the snapshot (YYYY-MM-DD). Results are ordered chronologically, oldest first. Metrics have the exact same definitions as the `/stats` endpoint.
+Snapshots are taken once per UTC day. `snapshotDate` is the UTC date of the snapshot (YYYY-MM-DD). Results are ordered chronologically, oldest first. Metrics have the exact same definitions as the `/stats` endpoint. Snapshots taken before `totalPledged` and `totalMatched` were added report `"0"` for both.
 
 ## Campaigns
 
