@@ -10,6 +10,7 @@
     "migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
     "reindex": "tsx --env-file-if-exists=.env src/indexer/reindex.ts",
     "metadata:orphans": "tsx --env-file-if-exists=.env src/indexer/metadata-orphans.ts",
+    "proofs:orphans": "tsx --env-file-if-exists=.env src/indexer/proofs-orphans.ts",
     "stats:backfill": "tsx --env-file-if-exists=.env src/indexer/stats-backfill.ts",
     "proofs:backfill-hashes": "tsx --env-file-if-exists=.env src/indexer/proof-hash-backfill.ts",
     "test": "vitest run",

@@ -47,16 +47,17 @@ For a hosted provider such as Neon, append `?sslmode=require` to the connection 
 
 ## Proof storage
 
-| Variable               | Default     | Notes                                                                               |
-| ---------------------- | ----------- | ----------------------------------------------------------------------------------- |
-| `STORAGE_DRIVER`       | `local`     | `local` writes under `UPLOAD_DIR`; `s3` uses any S3 compatible provider             |
-| `S3_BUCKET`            | empty       | Required when the driver is `s3`                                                    |
-| `S3_REGION`            | `us-east-1` | Signing region                                                                      |
-| `S3_ENDPOINT`          | empty       | Custom endpoint URL, for example `http://minio:9000`. AWS is used when empty        |
-| `S3_ACCESS_KEY_ID`     | empty       | Required when the driver is `s3`                                                    |
-| `S3_SECRET_ACCESS_KEY` | empty       | Required when the driver is `s3`                                                    |
-| `S3_SESSION_TOKEN`     | empty       | Optional temporary credentials                                                      |
-| `S3_FORCE_PATH_STYLE`  | `true`      | Path-style URLs (`/bucket/key`), supported by MinIO and most S3 compatible services |
+| Variable                   | Default     | Notes                                                                               |
+| -------------------------- | ----------- | ----------------------------------------------------------------------------------- |
+| `STORAGE_DRIVER`           | `local`     | `local` writes under `UPLOAD_DIR`; `s3` uses any S3 compatible provider             |
+| `S3_BUCKET`                | empty       | Required when the driver is `s3`                                                    |
+| `S3_REGION`                | `us-east-1` | Signing region                                                                      |
+| `S3_ENDPOINT`              | empty       | Custom endpoint URL, for example `http://minio:9000`. AWS is used when empty        |
+| `S3_ACCESS_KEY_ID`         | empty       | Required when the driver is `s3`                                                    |
+| `S3_SECRET_ACCESS_KEY`     | empty       | Required when the driver is `s3`                                                    |
+| `S3_SESSION_TOKEN`         | empty       | Optional temporary credentials                                                      |
+| `S3_FORCE_PATH_STYLE`      | `true`      | Path-style URLs (`/bucket/key`), supported by MinIO and most S3 compatible services |
+| `PROOFS_MAX_PER_MILESTONE` | `10`        | Proofs accepted per campaign and milestone. Further `POST /proofs` requests get 409 |
 
 Either driver serves files from `${PUBLIC_BASE_URL}/uploads/<key>`, so proof URIs written on chain remain valid after a migration. No npm dependency is added: requests are signed with AWS Signature V4 using `node:crypto`.
 
