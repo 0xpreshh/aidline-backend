@@ -54,14 +54,15 @@ describe('GET /campaigns/:id/proofs', () => {
     const res = await app.inject({ method: 'GET', url: '/campaigns/0/proofs' });
     expect(res.statusCode).toBe(200);
     const { items } = res.json();
-    expect(items.map((p: { id: string }) => p.id)).toEqual([USED, UNUSED, OTHER_MILESTONE]);
+    // Newest first within a milestone, so UNUSED (1 day old) comes before USED (2 days old).
+    expect(items.map((p: { id: string }) => p.id)).toEqual([UNUSED, USED, OTHER_MILESTONE]);
     expect(items.map((p: { milestoneIndex: number }) => p.milestoneIndex)).toEqual([0, 0, 1]);
-    expect(items[0]).toMatchObject({
+    expect(items[0].usedByRelease).toBe(false);
+    expect(items[1]).toMatchObject({
       note: 'Used by a release',
       usedByRelease: true,
       files: [{ name: 'photo.png', url: `http://api.test/uploads/proofs/${USED}/0.png` }],
     });
-    expect(items[1].usedByRelease).toBe(false);
   });
 
   it('returns 404 for an unknown campaign', async () => {
