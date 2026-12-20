@@ -12,6 +12,8 @@ import {
   type xdr,
 } from '@stellar/stellar-sdk';
 
+import { timeRpcCall } from '../metrics.js';
+
 /** On chain campaign, as returned by the contract's `get_campaign`. */
 export interface ChainCampaign {
   id: bigint;
@@ -95,7 +97,9 @@ export class AidlineContract implements ContractReader, ContractTtlExtender, Ver
       .setTimeout(30)
       .build();
 
-    const sim = await this.server.simulateTransaction(raw);
+    const sim = await timeRpcCall('simulateTransaction', () =>
+      this.server.simulateTransaction(raw),
+    );
     if (rpc.Api.isSimulationError(sim)) {
       throw new Error(`extend_campaign_ttl failed: ${sim.error}`);
     }
@@ -108,7 +112,7 @@ export class AidlineContract implements ContractReader, ContractTtlExtender, Ver
 
     const tx = rpc.assembleTransaction(raw, sim).build();
     tx.sign(this.keeper);
-    const sent = await this.server.sendTransaction(tx);
+    const sent = await timeRpcCall('sendTransaction', () => this.server.sendTransaction(tx));
     if (sent.status !== 'PENDING') {
       throw new Error(`extend_campaign_ttl(${id}) was rejected: ${sent.status}`);
     }
@@ -124,7 +128,9 @@ export class AidlineContract implements ContractReader, ContractTtlExtender, Ver
       .setTimeout(30)
       .build();
 
-    const sim = await this.server.simulateTransaction(tx);
+    const sim = await timeRpcCall('simulateTransaction', () =>
+      this.server.simulateTransaction(tx),
+    );
     if (rpc.Api.isSimulationError(sim)) {
       throw new Error(`${method} failed: ${sim.error}`);
     }
