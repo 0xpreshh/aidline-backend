@@ -188,11 +188,24 @@ export async function proofRoutes(app: FastifyInstance) {
           .send({ error: 'forbidden', message: 'Only the campaign verifier may upload proofs' });
       }
 
-      await app.db.query(
+      // The count and the insert run as one statement, so concurrent uploads cannot overshoot the
+      // limit by more than the requests already in flight. A rejected upload's files are removed
+      // by the cleanup below, because `written` is only cleared after a successful insert.
+      const limit = app.config.PROOFS_MAX_PER_MILESTONE;
+      const inserted = await app.db.query(
         `INSERT INTO proofs (id, campaign_id, milestone_index, note, files)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [id, f.campaignId.toString(), f.milestoneIndex, f.note, JSON.stringify(files)],
+         SELECT $1::uuid, $2::bigint, $3::integer, $4::text, $5::jsonb
+         WHERE (SELECT count(*) FROM proofs
+                WHERE campaign_id = $2::bigint AND milestone_index = $3::integer) < $6::integer
+         RETURNING id`,
+        [id, f.campaignId.toString(), f.milestoneIndex, f.note, JSON.stringify(files), limit],
       );
+      if (!inserted.rowCount) {
+        return reply.code(409).send({
+          error: 'proof_limit_reached',
+          message: `Milestone ${f.milestoneIndex} of campaign ${f.campaignId} already has ${limit} proofs`,
+        });
+      }
       written.length = 0;
       const base = app.config.PUBLIC_BASE_URL;
       return reply.code(201).send({
