@@ -505,4 +505,117 @@ export async function campaignRoutes(app: FastifyInstance) {
       })),
     };
   });
+
+  // #283: read-only history of verifier reassignments for a campaign. Each row is the
+  // `vf_reass` event the contract emitted (src/stellar/events.ts), recorded by
+  // src/indexer/store.ts. Newest first; event_id breaks ties within the same ledger.
+  app.get(
+    '/campaigns/:id/verifier-history',
+    documentRoute({ tag: 'campaigns', params: campaignIdParam, querystring: pagination }),
+    async (req, reply) => {
+      const { id } = campaignIdParam.parse(req.params);
+      const q = pagination.parse(req.query);
+
+      const exists = await app.db.query('SELECT 1 FROM campaigns WHERE id = $1', [id.toString()]);
+      if (!exists.rows[0]) return notFound(reply, 'campaign');
+
+      const { rows } = await app.db.query(
+        `SELECT old_verifier AS "oldVerifier", new_verifier AS "newVerifier",
+                tx_hash AS "txHash", ledger, created_at AS "changedAt"
+         FROM verifier_reassignments
+         WHERE campaign_id = $1
+         ORDER BY created_at DESC, event_id DESC
+         LIMIT $2 OFFSET $3`,
+        [id.toString(), q.limit, q.offset],
+      );
+      return { items: rows };
+    },
+  );
+
+  // #284: read-only report of funds recovered from slashed verifier bonds for a
+  // campaign. Does not change slashing behaviour: `bond_slashed` events are already
+  // recorded into `verifier_bond_events` by src/indexer/store.ts, this just surfaces
+  // them. Itemized rows plus the running total, since a campaign can have more than
+  // one slash (e.g. a reassigned verifier who was later slashed too).
+  app.get(
+    '/campaigns/:id/slashed-bonds',
+    documentRoute({ tag: 'campaigns', params: campaignIdParam, querystring: pagination }),
+    async (req, reply) => {
+      const { id } = campaignIdParam.parse(req.params);
+      const q = pagination.parse(req.query);
+
+      const exists = await app.db.query('SELECT 1 FROM campaigns WHERE id = $1', [id.toString()]);
+      if (!exists.rows[0]) return notFound(reply, 'campaign');
+
+      const [{ rows }, totalRow] = await Promise.all([
+        app.db.query(
+          `SELECT verifier, amount, tx_hash AS "txHash", ledger, created_at AS "slashedAt"
+           FROM verifier_bond_events
+           WHERE campaign_id = $1 AND event_type = 'slashed'
+           ORDER BY created_at DESC, event_id DESC
+           LIMIT $2 OFFSET $3`,
+          [id.toString(), q.limit, q.offset],
+        ),
+        app.db.query<{ total: string | null }>(
+          `SELECT COALESCE(sum(amount), 0)::text AS total
+           FROM verifier_bond_events WHERE campaign_id = $1 AND event_type = 'slashed'`,
+          [id.toString()],
+        ),
+      ]);
+      return { items: rows, recoveredTotal: totalRow.rows[0]?.total ?? '0' };
+    },
+  );
+
+  // #285: read-only report of when a campaign's on-chain storage is next due to expire.
+  // Mirrors the keeper's own math (src/indexer/keeper.ts): the anchor ledger is the last
+  // ledger the keeper bumped the TTL at, or the campaign's creation ledger if it never
+  // has been; storage expires `CAMPAIGN_TTL_LEDGERS` ledgers after that anchor. The
+  // estimated timestamp assumes Stellar's ~5s average ledger close time (docs/GLOSSARY.md)
+  // and is therefore approximate, not authoritative.
+  const LEDGER_CLOSE_SECONDS = 5;
+  app.get(
+    '/campaigns/:id/storage-expiry',
+    documentRoute({ tag: 'campaigns', params: campaignIdParam }),
+    async (req, reply) => {
+      const { id } = campaignIdParam.parse(req.params);
+      const [{ rows }, state] = await Promise.all([
+        app.db.query<{
+          created_ledger: number;
+          ttl_extended_ledger: number | null;
+        }>(
+          `SELECT created_ledger, ttl_extended_ledger FROM campaigns WHERE id = $1`,
+          [id.toString()],
+        ),
+        app.db.query<{ latest_ledger: string | null; updated_at: Date | null }>(
+          `SELECT latest_ledger, updated_at FROM indexer_state WHERE id = 1`,
+        ),
+      ]);
+      const campaign = rows[0];
+      if (!campaign) return notFound(reply, 'campaign');
+
+      const anchorLedger = campaign.ttl_extended_ledger ?? campaign.created_ledger;
+      const ttlLedgers = app.config.CAMPAIGN_TTL_LEDGERS;
+      const expirationLedger = anchorLedger + ttlLedgers;
+
+      const currentLedger = state.rows[0]?.latest_ledger
+        ? Number(state.rows[0].latest_ledger)
+        : null;
+      const observedAt = state.rows[0]?.updated_at ?? null;
+      const ledgersRemaining = currentLedger !== null ? expirationLedger - currentLedger : null;
+      const estimatedExpiresAt =
+        ledgersRemaining !== null && observedAt
+          ? new Date(observedAt.getTime() + ledgersRemaining * LEDGER_CLOSE_SECONDS * 1000)
+          : null;
+
+      return {
+        campaignId: id.toString(),
+        anchorLedger,
+        campaignTtlLedgers: ttlLedgers,
+        expirationLedger,
+        currentLedger,
+        ledgersRemaining,
+        estimatedExpiresAt,
+      };
+    },
+  );
 }

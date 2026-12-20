@@ -187,6 +187,31 @@ export async function recordEvent(client: PoolClient, ev: AidlineEvent): Promise
         [ev.verifier, ev.active],
       );
       return;
+
+    // #283: records each verifier reassignment so a campaign's history survives
+    // beyond the single `verifier` column on `campaigns`, which only holds the
+    // current value. `upsertCampaign` also writes `verifier` on every chain
+    // refresh, but this keeps it current the moment the event lands too.
+    case 'verifier_reassigned':
+      await client.query(
+        `INSERT INTO verifier_reassignments
+           (event_id, campaign_id, old_verifier, new_verifier, ledger, tx_hash, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+        [
+          ev.eventId,
+          ev.campaignId.toString(),
+          ev.oldVerifier,
+          ev.newVerifier,
+          ev.ledger,
+          ev.txHash,
+          ev.closedAt,
+        ],
+      );
+      await client.query(`UPDATE campaigns SET verifier = $2, updated_at = now() WHERE id = $1`, [
+        ev.campaignId.toString(),
+        ev.newVerifier,
+      ]);
+      return;
     case 'pledge_created':
       await client.query(
         `INSERT INTO pledge_events (event_id,event_type,pledge_id,campaign_id,donor,amount,ledger,tx_hash,created_at) VALUES ($1,'created',$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,

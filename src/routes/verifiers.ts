@@ -3,7 +3,13 @@ import { z } from 'zod';
 
 import { verifySignedRequest } from '../lib/auth.js';
 import { JSON_BODY_LIMIT, pagination, stellarAddress, writeRateLimits } from '../lib/http.js';
-import { amount, errorResponse, nullableDateTime, nullableString } from '../lib/openapi.js';
+import {
+  amount,
+  errorResponse,
+  nullableDateTime,
+  nullableString,
+  pagination as paginationProps,
+} from '../lib/openapi.js';
 import type { VerifierStatsReader } from '../stellar/contract.js';
 
 /** How long one `verifier_stats` read is reused. Short, because approvals land on chain. */
@@ -118,6 +124,7 @@ export async function verifierRoutes(app: FastifyInstance) {
               type: 'string',
               description: 'Only verifiers in this country. Matching ignores case.',
             },
+            ...paginationProps,
           },
         },
         response: {
@@ -125,13 +132,17 @@ export async function verifierRoutes(app: FastifyInstance) {
             type: 'object',
             properties: {
               items: { type: 'array', items: verifierSummary },
+              total: { type: 'integer', description: 'Total matching verifiers, ignoring paging' },
             },
           },
         },
       },
     },
     async (req) => {
-      const { country } = z
+      // #286: this list is unbounded (it grows with every active verifier), so it is
+      // paginated the same way as every other list route in this API (limit/offset,
+      // see lib/http.ts `pagination`), rather than always returning every row.
+      const { country, limit, offset } = z
         .object({
           country: z
             .string()
@@ -139,15 +150,19 @@ export async function verifierRoutes(app: FastifyInstance) {
             .optional()
             .transform((v) => v || undefined),
         })
+        .extend(pagination.shape)
         .parse(req.query);
       const { rows } = await app.db.query(
-        `SELECT address, org_name AS "orgName", website, country, description, bond_amount AS "bondAmount", ever_slashed AS "everSlashed", deregistered_at AS "deregisteredAt"
+        `SELECT address, org_name AS "orgName", website, country, description, bond_amount AS "bondAmount", ever_slashed AS "everSlashed", deregistered_at AS "deregisteredAt",
+                count(*) OVER()::int AS total
          FROM verifiers
          WHERE active AND ($1::text IS NULL OR lower(country) = lower($1))
-         ORDER BY org_name NULLS LAST, address`,
-        [country ?? null],
+         ORDER BY org_name NULLS LAST, address
+         LIMIT $2 OFFSET $3`,
+        [country ?? null, limit, offset],
       );
-      return { items: rows };
+      const total = rows[0]?.total ?? 0;
+      return { items: rows.map(({ total: _t, ...r }) => r), total };
     },
   );
 
