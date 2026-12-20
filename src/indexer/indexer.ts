@@ -2,6 +2,7 @@ import type { rpc } from '@stellar/stellar-sdk';
 import type { FastifyBaseLogger } from 'fastify';
 
 import type { Db } from '../db/pool.js';
+import { timeRpcCall } from '../metrics.js';
 import type { ContractReader } from '../stellar/contract.js';
 import { decodeEvent, type AidlineEvent } from '../stellar/events.js';
 import { recordEvent, upsertCampaign } from './store.js';
@@ -143,9 +144,13 @@ export class Indexer {
           { startLedger: start.ledger, source: start.source },
           'indexer starting from ledger on fresh database',
         );
-        res = await source.getEvents({ startLedger: start.ledger, filters, limit: PAGE_SIZE });
+        res = await timeRpcCall('getEvents', () =>
+          source.getEvents({ startLedger: start.ledger, filters, limit: PAGE_SIZE }),
+        );
       } else {
-        res = await source.getEvents({ cursor, filters, limit: PAGE_SIZE });
+        res = await timeRpcCall('getEvents', () =>
+          source.getEvents({ cursor, filters, limit: PAGE_SIZE }),
+        );
       }
     } catch (err) {
       // A stored cursor can fall out of the RPC's retention window if the
