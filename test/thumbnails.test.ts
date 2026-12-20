@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 
 import type { FastifyInstance } from 'fastify';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -29,6 +30,29 @@ function upload(file: Buffer, type = 'image/png', filename = 'photo.png') {
     payload: Buffer.concat([head, file, tail]),
     headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
   };
+}
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** Builds a PNG with the given header and raw IDAT bytes. The decoder does not verify CRCs, so they are zeroed. */
+function craftPng(width: number, height: number, colorType: number, idat: Buffer): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(data.length, 0);
+    header.write(type, 4, 'ascii');
+    return Buffer.concat([header, data, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = colorType;
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    chunk('IHDR', ihdr),
+    chunk('IDAT', idat),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
 describe('proof thumbnails', () => {
@@ -106,6 +130,27 @@ describe('proof thumbnails', () => {
     expect(res.statusCode).toBe(201);
     expect(res.json().files[0].thumbnailUrl).toBe(res.json().files[0].url);
     expect(await createThumbnail(Buffer.from('not an image'))).toBeNull();
+  });
+
+  it('refuses a PNG whose header declares more pixels than the limit, before decoding', () => {
+    // 10000 x 10000 is 100 million pixels, far over the pixel limit. The file itself is tiny.
+    const bomb = craftPng(10_000, 10_000, 6, deflateSync(Buffer.alloc(16)));
+    expect(bomb.length).toBeLessThan(200);
+    expect(pngThumbnail(bomb)).toBeNull();
+  });
+
+  it('caps inflation at the size the declared dimensions allow', () => {
+    // 100 x 100 RGB needs 100 * (1 + 300) = 30100 inflated bytes, but the stream inflates to 16 MiB.
+    const bomb = craftPng(100, 100, 2, deflateSync(Buffer.alloc(16 * 1024 * 1024)));
+    expect(bomb.length).toBeLessThan(64 * 1024);
+    expect(pngThumbnail(bomb)).toBeNull();
+  });
+
+  it('still thumbnails a crafted PNG whose data matches its declared size', () => {
+    // 2 x 2 RGB: each scanline is a filter byte (0, none) followed by 2 pixels of 3 bytes.
+    const thumb = pngThumbnail(craftPng(2, 2, 2, deflateSync(Buffer.alloc(2 * (1 + 6)))));
+    expect(thumb?.readUInt32BE(16)).toBe(2);
+    expect(thumb?.readUInt32BE(20)).toBe(2);
   });
 
   it('does not produce a thumbnail for a PDF upload', async () => {
