@@ -11,7 +11,7 @@ const falseBool = z
   .default('false')
   .transform((v) => v === 'true');
 
-const schema = z.object({
+export const configSchema = z.object({
   NODE_ENV: z.string().default('development'),
   PORT: z.coerce.number().int().default(4000),
   HOST: z.string().default('0.0.0.0'),
@@ -76,7 +76,7 @@ const schema = z.object({
   KEEPER_INTERVAL_MS: z.coerce.number().int().min(60_000).default(3_600_000),
 });
 
-export type Config = z.infer<typeof schema> & {
+export type Config = z.infer<typeof configSchema> & {
   networkPassphrase: string;
   corsOrigins: string[] | true;
 };
@@ -118,7 +118,7 @@ function parseCorsOrigins(value: string): string[] {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // Treat empty strings in .env as unset so defaults apply.
   const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== ''));
-  const parsed = schema.parse(cleaned);
+  const parsed = configSchema.parse(cleaned);
   if (
     parsed.STORAGE_DRIVER === 's3' &&
     (!parsed.S3_BUCKET || !parsed.S3_ACCESS_KEY_ID || !parsed.S3_SECRET_ACCESS_KEY)
