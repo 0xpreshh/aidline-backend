@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { verifySignedRequest } from '../lib/auth.js';
-import { notFound } from '../lib/http.js';
+import { notFound, writeRateLimits } from '../lib/http.js';
 import { dateTime, errorResponse } from '../lib/openapi.js';
 
 /** Rejects URLs that would let a subscriber point a webhook at internal services. */
@@ -40,6 +40,7 @@ export async function webhookRoutes(app: FastifyInstance) {
   app.post(
     '/campaigns/:campaignId/webhooks',
     {
+      config: { rateLimit: writeRateLimits.webhooks },
       schema: {
         tags: ['webhooks'],
         summary: "Subscribe a URL to a campaign's milestone releases",
@@ -70,6 +71,7 @@ export async function webhookRoutes(app: FastifyInstance) {
           400: errorResponse('The URL is missing, malformed or not allowed'),
           404: errorResponse('The campaign does not exist'),
           409: errorResponse('This campaign already has a subscription for that URL'),
+          422: errorResponse('The campaign already has the maximum number of subscriptions'),
         },
       },
     },
@@ -79,6 +81,17 @@ export async function webhookRoutes(app: FastifyInstance) {
       const id = campaignId.toString();
       const exists = await app.db.query('SELECT 1 FROM campaigns WHERE id = $1', [id]);
       if (!exists.rowCount) return notFound(reply, 'campaign');
+
+      const count = await app.db.query<{ n: number }>(
+        'SELECT count(*)::int AS n FROM webhook_subscriptions WHERE campaign_id = $1',
+        [id],
+      );
+      if (count.rows[0]!.n >= app.config.WEBHOOK_MAX_PER_CAMPAIGN) {
+        return reply.code(422).send({
+          error: 'subscription_limit_reached',
+          message: `A campaign can have at most ${app.config.WEBHOOK_MAX_PER_CAMPAIGN} webhook subscriptions`,
+        });
+      }
 
       const { rows } = await app.db.query(
         `INSERT INTO webhook_subscriptions (id, campaign_id, url)
@@ -172,18 +185,56 @@ export async function webhookRoutes(app: FastifyInstance) {
   app.delete(
     '/webhooks/:id',
     {
+      config: { rateLimit: writeRateLimits.webhooks },
       schema: {
         tags: ['webhooks'],
-        summary: 'Delete a webhook subscription',
+        summary: 'Delete a webhook subscription (campaign creator or admin only)',
+        description:
+          'Requires a wallet signature bound to the subscription campaign id (x-stellar-campaign). Allowed for the campaign creator and the configured admin wallet.',
         response: {
           204: { type: 'null', description: 'The subscription was deleted' },
           400: errorResponse('The id is not a UUID'),
+          401: errorResponse('A valid wallet signature bound to the campaign is required'),
+          403: errorResponse('Only the campaign creator or the admin may delete this subscription'),
           404: errorResponse('The subscription does not exist'),
         },
       },
     },
     async (req, reply) => {
       const { id } = z.object({ id: z.uuid() }).parse(req.params);
+
+      // Verify the signature first so unsigned or anonymous callers learn nothing (#250).
+      const identity = verifySignedRequest(req, reply, 'webhooks:delete', {
+        requireCampaign: true,
+      });
+      if (!identity) return reply;
+
+      const sub = await app.db.query<{ campaignId: string; creator: string }>(
+        `SELECT s.campaign_id AS "campaignId", c.creator
+         FROM webhook_subscriptions s
+         JOIN campaigns c ON c.id = s.campaign_id
+         WHERE s.id = $1`,
+        [id],
+      );
+      if (!sub.rowCount) return notFound(reply, 'webhook subscription');
+
+      const { campaignId, creator } = sub.rows[0]!;
+      if (identity.campaignId !== campaignId) {
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'The signature campaign id does not match the subscription campaign',
+        });
+      }
+
+      const adminWallet = app.config.ADMIN_WALLET_ADDRESS;
+      const isAdmin = adminWallet !== '' && identity.address === adminWallet;
+      if (identity.address !== creator && !isAdmin) {
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'Only the campaign creator or the admin may delete this subscription',
+        });
+      }
+
       const { rowCount } = await app.db.query('DELETE FROM webhook_subscriptions WHERE id = $1', [
         id,
       ]);

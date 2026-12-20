@@ -78,6 +78,7 @@ Either driver serves files from `${PUBLIC_BASE_URL}/uploads/<key>`, so proof URI
 | `WEBHOOK_POLL_MS`            | `5000`  | How often due deliveries are sent                                 |
 | `WEBHOOK_MAX_ATTEMPTS`       | `5`     | Attempts before a delivery is marked failed                       |
 | `WEBHOOK_ALLOW_PRIVATE_URLS` | `false` | Allow local/private receiver URLs. Only for development and tests |
+| `WEBHOOK_MAX_PER_CAMPAIGN`   | `20`    | Maximum webhook subscriptions one campaign may hold. Extra subscribes get 422 |
 
 ## Event stream
 
@@ -104,3 +105,27 @@ The Stellar CLI reads `STELLAR_*` variables from `.env`. Sharing those names wou
 ## Secrets
 
 The backend never moves funds, but the TTL keeper does sign a transaction, so `AIDLINE_KEEPER_SECRET` is a secret. Use a dedicated, minimally funded testnet account and keep it in the environment or a secret manager, never in the repo. `DATABASE_URL` is also a secret. Do not commit `.env`. The demo seeding script reads `SEED_ADMIN_SECRET` from the shell for a single run and never stores it.
+
+## Signed writes
+
+`REQUIRE_SIGNED_WRITES` (default `false`) makes the metadata and proof write routes reject requests that are not signed by a wallet. It protects a campaign's metadata and proof uploads from anyone who only knows its id. Routes that take a signature always check it, whatever the flag says. The flag only controls whether the metadata and proof writes require one.
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `REQUIRE_SIGNED_WRITES` | `false` | Require a wallet signature on metadata and proof writes |
+| `ADMIN_WALLET_ADDRESS` | empty | Admin wallet. It may also delete any campaign's webhook subscriptions |
+
+Keep it `false` until the frontend signs its requests. Turning it on earlier blocks campaign creation and proof uploads. See the rollout order in [DEPLOYMENT.md](DEPLOYMENT.md#turning-on-signed-writes).
+
+What a client sends, as headers:
+
+| Header                  | Value                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `x-stellar-address`     | The signer's Stellar account address (`G...`)                                               |
+| `x-stellar-timestamp`   | Current time in milliseconds since the epoch. Accepted within 5 minutes of server time      |
+| `x-stellar-nonce`       | A random string of 8 to 128 characters, used once per signer and purpose                     |
+| `x-stellar-signature`   | Base64 ed25519 signature, 64 bytes, over the message built by `buildSignedMessage` in `src/lib/auth.ts` |
+| `x-stellar-campaign`    | The campaign id. Required on routes that act on a campaign, and included in the signed message |
+
+The signed message includes a purpose string, so a signature for one action cannot be replayed as another. Nonces are kept in memory per process for the same 5-minute window.
+

@@ -56,6 +56,8 @@ const schema = z.object({
   WEBHOOK_POLL_MS: z.coerce.number().int().min(1000).default(5000),
   WEBHOOK_MAX_ATTEMPTS: z.coerce.number().int().min(1).default(5),
   WEBHOOK_ALLOW_PRIVATE_URLS: falseBool,
+  // Maximum webhook subscriptions a single campaign may hold (#252).
+  WEBHOOK_MAX_PER_CAMPAIGN: z.coerce.number().int().min(1).default(20),
 
   // Database connection pool.
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).default(10),

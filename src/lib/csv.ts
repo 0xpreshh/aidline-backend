@@ -4,9 +4,16 @@
  *    it is wrapped in double-quotes and any embedded double-quotes are doubled.
  *  - Empty/null values are emitted as an empty unquoted field.
  */
+/** Characters that make a spreadsheet read a cell as a formula (#253). */
+const FORMULA_START = /^[=+\-@\t\r]/;
+/** Plain signed numbers such as amounts; these are never formulas and stay unchanged. */
+const NUMERIC = /^-?\d+(\.\d+)?$/;
+
 export function csvCell(value: string | null | undefined): string {
   if (value === null || value === undefined || value === '') return '';
-  const s = String(value);
+  let s = String(value);
+  // A leading apostrophe makes spreadsheets show the text instead of running it.
+  if (FORMULA_START.test(s) && !NUMERIC.test(s)) s = `'${s}`;
   if (/[,"\r\n]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }
