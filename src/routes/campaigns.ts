@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { csvDocument, csvRow } from '../lib/csv.js';
 import { notFound, pagination } from '../lib/http.js';
 import { documentRoute } from '../lib/openapi.js';
+import { PROOF_USED_BY_RELEASE } from '../lib/proof-usage.js';
 
 function toRelativePath(value: string): string | null {
   if (!value) return null;
@@ -286,6 +287,30 @@ export async function campaignRoutes(app: FastifyInstance) {
         [id.toString()],
       );
       return { ...campaign, milestones, emergencyAdvances: advances.rows };
+    },
+  );
+
+  app.get(
+    '/campaigns/:id/proofs',
+    documentRoute({ tag: 'campaigns', params: campaignIdParam, querystring: pagination }),
+    async (req, reply) => {
+      const { id } = campaignIdParam.parse(req.params);
+      const exists = await app.db.query('SELECT 1 FROM campaigns WHERE id = $1', [id.toString()]);
+      if (!exists.rows[0]) return notFound(reply, 'campaign');
+      const q = pagination.parse(req.query);
+      const { rows } = await app.db.query(
+        `SELECT p.id, p.milestone_index AS "milestoneIndex", p.note, p.files,
+                p.created_at AS "createdAt", ${PROOF_USED_BY_RELEASE} AS "usedByRelease"
+         FROM proofs p
+         WHERE p.campaign_id = $1
+         ORDER BY p.milestone_index ASC, p.created_at DESC, p.id ASC
+         LIMIT $2 OFFSET $3`,
+        [id.toString(), q.limit, q.offset],
+      );
+      const base = app.config.PUBLIC_BASE_URL;
+      return {
+        items: rows.map((row) => normalizeProofFiles(row, base)),
+      };
     },
   );
 
