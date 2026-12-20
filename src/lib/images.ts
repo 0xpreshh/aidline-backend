@@ -144,9 +144,11 @@ export function pngThumbnail(input: Buffer, max = THUMBNAIL_MAX): Buffer | null 
     return null;
   }
 
+  // Cap inflation at the bytes the declared size needs: one filter byte plus one row of samples per scanline.
+  const expectedBytes = height * (width * channels + 1);
   let inflated: Buffer;
   try {
-    inflated = inflateSync(Buffer.concat(idat));
+    inflated = inflateSync(Buffer.concat(idat), { maxOutputLength: expectedBytes });
   } catch {
     return null;
   }

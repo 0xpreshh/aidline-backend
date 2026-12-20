@@ -3,6 +3,30 @@ import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom-client';
 
+/** Soroban RPC call duration by method and outcome. Registered on each app's registry below. */
+export const rpcCallDuration = new Histogram({
+  name: 'aidline_rpc_call_duration_seconds',
+  help: 'Soroban RPC call duration in seconds by method and outcome',
+  labelNames: ['method', 'outcome'],
+  buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
+  registers: [],
+});
+
+export type RpcMethod = 'getEvents' | 'simulateTransaction' | 'sendTransaction';
+
+/** Times one RPC call and records it as `success` or `error`; errors are re-thrown unchanged. */
+export async function timeRpcCall<T>(method: RpcMethod, call: () => Promise<T>): Promise<T> {
+  const end = rpcCallDuration.startTimer({ method });
+  try {
+    const result = await call();
+    end({ outcome: 'success' });
+    return result;
+  } catch (err) {
+    end({ outcome: 'error' });
+    throw err;
+  }
+}
+
 /**
  * Registers `GET /metrics` in Prometheus text format.
  *
@@ -30,6 +54,8 @@ export function registerMetrics(app: FastifyInstance) {
     buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5],
     registers: [registry],
   });
+
+  registry.registerMetric(rpcCallDuration);
 
   // The indexer gauges read the same row as /health, at scrape time, so they are never stale.
   const ledgerGauge = (name: string, help: string, column: string) =>

@@ -322,4 +322,73 @@ describe('webhook subscriptions', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('doubles the retry delay after each failure and caps it at five minutes', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/campaigns/7/webhooks',
+      payload: { url: 'https://example.org/hook' },
+    });
+    await indexRelease(chainCampaign({ id: 7n }));
+
+    const failing = async (): Promise<SendResult> => ({ ok: false, status: 500, error: 'HTTP 500' });
+    const msUntilNextAttempt = async () =>
+      Number(
+        (
+          await db.query(
+            'SELECT EXTRACT(EPOCH FROM (next_attempt_at - now())) * 1000 AS ms FROM webhook_deliveries',
+          )
+        ).rows[0]?.ms,
+      );
+
+    // Failures 1, 2 and 3 wait 1s, 2s and 4s. Allow a little slack for the time between writes.
+    for (const expectedMs of [1000, 2000, 4000]) {
+      await db.query("UPDATE webhook_deliveries SET next_attempt_at = now() WHERE status = 'pending'");
+      await processDueDeliveries(db, failing, log, 20);
+      const ms = await msUntilNextAttempt();
+      expect(ms).toBeLessThanOrEqual(expectedMs);
+      expect(ms).toBeGreaterThan(expectedMs - 500);
+    }
+
+    // The tenth attempt would wait 512s, so the delay is held at the five minute cap.
+    await db.query('UPDATE webhook_deliveries SET attempts = 9, next_attempt_at = now()');
+    await processDueDeliveries(db, failing, log, 20);
+    const capped = await msUntilNextAttempt();
+    expect(capped).toBeLessThanOrEqual(5 * 60_000);
+    expect(capped).toBeGreaterThan(5 * 60_000 - 500);
+  });
+
+  it('lists only the deliveries of the subscription that was asked for', async () => {
+    const first = (
+      await app.inject({
+        method: 'POST',
+        url: '/campaigns/7/webhooks',
+        payload: { url: 'https://example.org/one' },
+      })
+    ).json() as { id: string };
+    const second = (
+      await app.inject({
+        method: 'POST',
+        url: '/campaigns/7/webhooks',
+        payload: { url: 'https://example.org/two' },
+      })
+    ).json() as { id: string };
+    await indexRelease(chainCampaign({ id: 7n, creator: creatorKeypair.publicKey() }));
+
+    type Item = { id: string; status: string; payload: { campaignId: string } };
+    const listFor = async (id: string) =>
+      (
+        await app.inject({
+          url: `/webhooks/${id}/deliveries`,
+          headers: signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' }),
+        })
+      ).json().items as Item[];
+
+    const firstItems = await listFor(first.id);
+    const secondItems = await listFor(second.id);
+    expect(firstItems).toHaveLength(1);
+    expect(secondItems).toHaveLength(1);
+    expect(firstItems[0]).toMatchObject({ status: 'pending', payload: { campaignId: '7' } });
+    expect(firstItems[0]?.id).not.toBe(secondItems[0]?.id);
+  });
 });
