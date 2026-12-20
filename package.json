@@ -11,6 +11,7 @@
     "reindex": "tsx --env-file-if-exists=.env src/indexer/reindex.ts",
     "metadata:orphans": "tsx --env-file-if-exists=.env src/indexer/metadata-orphans.ts",
     "stats:backfill": "tsx --env-file-if-exists=.env src/indexer/stats-backfill.ts",
+    "proofs:backfill-hashes": "tsx --env-file-if-exists=.env src/indexer/proof-hash-backfill.ts",
     "test": "vitest run",
     "test:e2e:indexer": "tsx --env-file-if-exists=.env test/indexer-soroban.e2e.ts",
     "test:coverage": "vitest run --coverage",

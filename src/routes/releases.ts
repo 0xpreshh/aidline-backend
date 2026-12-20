@@ -46,6 +46,7 @@ const proofFile = {
     type: { type: 'string' },
     url: { type: 'string', format: 'uri' },
     thumbnailUrl: { type: 'string', format: 'uri' },
+    sha256: nullableString,
   },
 } as const;
 
